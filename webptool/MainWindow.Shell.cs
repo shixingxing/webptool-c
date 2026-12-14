@@ -1,0 +1,217 @@
+﻿using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Documents;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+
+namespace webptool
+{
+    /// <summary>界面辅助：列宽自适应、菜单状态、忙碌/状态栏、确认与关闭。</summary>
+    public partial class MainWindow : Window
+    {
+        /// <summary>
+        /// 列表尺寸变化时重算「目录」列宽。
+        /// </summary>
+        private void file_list_SizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            EnsureListScrollViewer();
+            UpdateDirColumnWidth();
+        }
+
+        /// <summary>
+        /// 让“目录”列吃掉剩余宽度；用 ViewportWidth 而非 ActualWidth，滚动条出现时也算得准。
+        /// </summary>
+        private void UpdateDirColumnWidth()
+        {
+            if (dirColumn == null)
+            {
+                if (!(file_list.View is GridView gridView) || gridView.Columns.Count == 0)
+                {
+                    return;
+                }
+                foreach (GridViewColumn column in gridView.Columns)
+                {
+                    if (column.Header as string == "目录")
+                    {
+                        dirColumn = column;
+                        break;
+                    }
+                }
+                if (dirColumn == null)
+                {
+                    dirColumn = gridView.Columns[gridView.Columns.Count - 1];
+                }
+            }
+            // #44 + 预览 68 + 文件 220 + 大小 80，剩下全给目录列
+double available = ((listScrollViewer != null && listScrollViewer.ViewportWidth > 0.0) ? listScrollViewer.ViewportWidth : Math.Max(0.0, file_list.ActualWidth - 20.0));
+            double targetWidth = Math.Max(120.0, available - (44.0 + 68.0 + 220.0 + 80.0));
+            // 同值不再赋值，避免每次滚动都触发列宽变更
+            if (double.IsNaN(dirColumn.Width) || !(Math.Abs(dirColumn.Width - targetWidth) < 0.5))
+            {
+                dirColumn.Width = targetWidth;
+            }
+        }
+
+        /// <summary>
+        /// 转换中禁用编辑类菜单项，避免点了没反应。
+        /// </summary>
+        private void file_list_ContextMenuOpening(object sender, ContextMenuEventArgs e)
+        {
+            ContextMenu contextMenu = file_list.ContextMenu;
+            if (contextMenu == null)
+            {
+                return;
+            }
+            foreach (object item in contextMenu.Items)
+            {
+                if (item is MenuItem menuItem)
+                {
+                    menuItem.IsEnabled = !isBusy;
+                }
+            }
+        }
+
+
+        /// <summary>
+        /// 输出前检查：拦截“输出会覆盖输入图”，再询问是否覆盖已有文件。
+        /// </summary>
+        private static bool ConfirmOverwrite(string path, IEnumerable<string> inputPaths)
+        {
+            if (inputPaths.Any((string p) => string.Equals(p, path, StringComparison.OrdinalIgnoreCase)))
+            {
+                MessageBox.Show("输出文件和输入图片同名，继续会覆盖原图。\n请换个文件名或输出目录：\n" + path, "输出路径不可用", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return false;
+            }
+            if (!File.Exists(path))
+            {
+                return true;
+            }
+            return MessageBox.Show("文件已存在，是否覆盖？\n" + path, "确认覆盖", MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes;
+        }
+
+        /// <summary>
+        /// 完成后询问是否打开所在文件夹。
+        /// </summary>
+        private static void NotifyDone(string path)
+        {
+            MessageBoxResult messageBoxResult = MessageBox.Show("生成成功：\n" + path + "\n\n是否打开所在文件夹？", "完成", MessageBoxButton.YesNo, MessageBoxImage.Information);
+            if (messageBoxResult == MessageBoxResult.Yes)
+            {
+                OpenContainingFolder(path);
+            }
+        }
+
+        /// <summary>
+        /// 在资源管理器里定位到指定文件。
+        /// </summary>
+        private static void OpenContainingFolder(string path)
+        {
+            try
+            {
+                Process.Start("explorer.exe", "/select,\"" + path + "\"");
+            }
+            catch
+            {
+            }
+        }
+
+        /// <summary>
+        /// 切换忙碌状态：锁按钮与参数、显示进度条与取消按钮、切等待光标。
+        /// </summary>
+        private void SetBusy(bool busy)
+        {
+            isBusy = busy;
+            select_file.IsEnabled = !busy;
+            add_file.IsEnabled = !busy;
+            save_file.IsEnabled = !busy;
+            gif_file.IsEnabled = !busy;
+            check_file.IsEnabled = !busy;
+            clear_file.IsEnabled = !busy;
+            btnBrowseOut.IsEnabled = !busy;
+            frame.IsEnabled = !busy;
+            loopCount.IsEnabled = !busy;
+            lossless.IsEnabled = !busy;
+            outDir.IsEnabled = !busy;
+            outName.IsEnabled = !busy;
+            zip.IsEnabled = !busy && lossless.IsChecked != true;
+            progress.Visibility = ((!busy) ? Visibility.Collapsed : Visibility.Visible);
+            cancel_convert.Visibility = ((!busy) ? Visibility.Hidden : Visibility.Visible);
+            cancel_convert.IsEnabled = busy;
+            Cursor = (busy ? Cursors.Wait : null);
+        }
+
+        /// <summary>
+        /// 更新状态栏文本。
+        /// </summary>
+        private void SetStatus(string text)
+        {
+            status.Text = text;
+        }
+
+        /// <summary>
+        /// 抢占操作权：转换中或已在启动流程里则返回 false，调用方负责复位。
+        /// </summary>
+        private bool TryBeginOperation()
+        {
+            if (isBusy || isStarting)
+            {
+                return false;
+            }
+            isStarting = true;
+            return true;
+        }
+
+        /// <summary>
+        /// 关窗前收尾：转换中先确认，确认后终止工具进程。
+        /// </summary>
+        protected override void OnClosing(CancelEventArgs e)
+        {
+            base.OnClosing(e);
+            if (e.Cancel)
+            {
+                return;
+            }
+            if (isBusy)
+            {
+                MessageBoxResult messageBoxResult = MessageBox.Show("正在转换，现在退出会中断本次生成（已生成的部分不会保留）。\n确定要退出吗？", "确认退出", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+                if (messageBoxResult != MessageBoxResult.Yes)
+                {
+                    e.Cancel = true;
+                    return;
+                }
+            }
+            isClosing = true;
+            try
+            {
+                if (activeProcess != null && !activeProcess.HasExited)
+                {
+                    activeProcess.Kill(entireProcessTree: true);
+                }
+            }
+            catch
+            {
+            }
+            thumbnailCts?.Cancel();
+        }
+
+        /// <summary>
+        /// 窗口真正关闭后释放可释放字段。
+        /// </summary>
+        protected override void OnClosed(EventArgs e)
+        {
+            thumbnailCts?.Dispose();
+            thumbnailCts = null;
+            base.OnClosed(e);
+        }
+    }
+}

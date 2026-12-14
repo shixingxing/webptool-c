@@ -1,0 +1,547 @@
+﻿using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Documents;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using Microsoft.Win32;
+
+namespace webptool
+{
+    /// <summary>参数读取、输出路径、生成、查看与外部进程调用。</summary>
+    public partial class MainWindow : Window
+    {
+        private void Lossless_Changed(object sender, RoutedEventArgs e)
+        {
+            if (zip != null && lossless != null)
+            {
+                zip.IsEnabled = !isBusy && lossless.IsChecked != true;
+            }
+        }
+
+        /// <summary>
+        /// 读取并校验整数输入，越界时提示范围。
+        /// </summary>
+        private bool TryReadInt(string text, string name, int min, int max, out int value)
+        {
+            if (!int.TryParse((text ?? string.Empty).Trim(), out value) || value < min || value > max)
+            {
+                MessageBox.Show(name + "请填写 " + min + "~" + max + " 之间的整数。", "输入有误", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return false;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// 读取并校验动图参数；帧率换算成每帧毫秒。
+        /// </summary>
+        private bool TryReadAnimationParams(out int frameDuration, out int loopTimes, out int quality, out bool isLossless)
+        {
+            frameDuration = 0;
+            loopTimes = 0;
+            quality = 0;
+            isLossless = lossless.IsChecked == true;
+            if (!TryReadInt(frame.Text, "帧率", 1, 240, out int fps))
+            {
+                return false;
+            }
+            if (!TryReadInt(loopCount.Text, "循环次数", 0, 10000, out loopTimes))
+            {
+                return false;
+            }
+            if (!isLossless && !TryReadInt(zip.Text, "压缩质量", 0, 100, out quality))
+            {
+                return false;
+            }
+            if (isLossless)
+            {
+                quality = 100;
+            }
+            frameDuration = WebpArgs.FrameDurationFromFps(fps);
+            return true;
+        }
+
+        /// <summary>
+        /// 读取压缩质量；无损时固定 100。
+        /// </summary>
+        private bool TryReadQuality(out int quality, out bool isLossless)
+        {
+            quality = 0;
+            isLossless = lossless.IsChecked == true;
+            if (isLossless)
+            {
+                quality = 100;
+                return true;
+            }
+            return TryReadInt(zip.Text, "压缩质量", 0, 100, out quality);
+        }
+
+
+        /// <summary>
+        /// 选择输出目录。
+        /// </summary>
+        private void Browse_Out_Click(object sender, RoutedEventArgs e)
+        {
+            OpenFolderDialog openFolderDialog = new OpenFolderDialog();
+            openFolderDialog.Title = "选择输出目录";
+            string text = (outDir.Text ?? string.Empty).Trim();
+            if (text.Length > 0 && Directory.Exists(text))
+            {
+                openFolderDialog.InitialDirectory = text;
+            }
+            if (openFolderDialog.ShowDialog() == true)
+            {
+                outDir.Text = openFolderDialog.FolderName;
+            }
+        }
+
+        /// <summary>
+        /// 解析输出目录，只校验路径不创建目录（避免用户取消后留下空文件夹）。
+        /// </summary>
+        private string ResolveOutputDir(string fallbackFile)
+        {
+            string text = (outDir.Text ?? string.Empty).Trim();
+            if (text.Length == 0)
+            {
+                text = (string.IsNullOrEmpty(fallbackFile) ? null : Path.GetDirectoryName(fallbackFile));
+                if (string.IsNullOrEmpty(text))
+                {
+                    text = Environment.CurrentDirectory;
+                }
+            }
+            if (text.IndexOfAny(Path.GetInvalidPathChars()) >= 0)
+            {
+                MessageBox.Show("输出目录路径里含有非法字符：\n" + text, "输出目录不可用", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return null;
+            }
+            return text;
+        }
+
+        /// <summary>
+        /// 真正开始转换前才创建输出目录。
+        /// </summary>
+        private static bool EnsureOutputDir(string dir)
+        {
+            try
+            {
+                Directory.CreateDirectory(dir);
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException || ex is NotSupportedException)
+            {
+                MessageBox.Show("输出目录不可用：" + ex.Message, "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// 拼出输出文件路径：留空自动命名，补 .webp 后缀，并做文件名合法性校验。
+        /// </summary>
+        private string ResolveOutputPath(string dir, string defaultName)
+        {
+            string text = (outName.Text ?? string.Empty).Trim();
+            if (text.Length == 0)
+            {
+                text = defaultName;
+            }
+            if (!text.EndsWith(".webp", StringComparison.OrdinalIgnoreCase))
+            {
+                text += ".webp";
+            }
+            string error = OutputName.Validate(text);
+            if (error != null)
+            {
+                MessageBox.Show(error + "\n\n当前值：" + text, "文件名不合法", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return null;
+            }
+            return Path.Combine(dir, text);
+        }
+
+
+        /// <summary>
+        /// 预检所有帧尺寸是否一致；判断逻辑在 FrameSizeCheck（可单测），这里只接 IO 并放后台。
+        /// </summary>
+        private static async Task<string> FindSizeMismatchAsync(IReadOnlyList<string> frames)
+        {
+            if (frames == null || frames.Count < 2)
+            {
+                return null;
+            }
+            return await Task.Run(() => FrameSizeCheck.FindMismatch(frames, ProbePixelSize));
+        }
+
+        /// <summary>
+        /// 只读图片头拿像素尺寸；WPF 解不了的格式（如 webp）返回 null。
+        /// </summary>
+        private static (int Width, int Height)? ProbePixelSize(string path)
+        {
+            try
+            {
+                using FileStream bitmapStream = File.OpenRead(path);
+                BitmapFrame bitmapFrame = BitmapFrame.Create(bitmapStream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
+                return (bitmapFrame.PixelWidth, bitmapFrame.PixelHeight);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// 图片序列 → 动图 WebP。一次取快照，预检与命令行都用它，避免中途改列表导致校验与生成不一致。
+        /// </summary>
+        private async void Save_File_Click(object sender, RoutedEventArgs e)
+        {
+            if (!TryBeginOperation())
+            {
+                return;
+            }
+            try
+            {
+                if (items.Count == 0)
+                {
+                    MessageBox.Show("请先添加要合成的图片（选择文件，或直接把图片/文件夹拖进窗口）。", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
+                }
+                else
+                {
+                    if (!TryReadAnimationParams(out var frameDuration, out var loopTimes, out var quality, out var isLossless))
+                    {
+                        return;
+                    }
+                    List<string> frames = items.Select((ImageItem i) => i.FilePath).ToList();
+                    string dir = ResolveOutputDir(frames[0]);
+                    if (dir == null)
+                    {
+                        return;
+                    }
+                    string outPath = ResolveOutputPath(dir, "output.webp");
+                    if (outPath == null || !ConfirmOverwrite(outPath, frames))
+                    {
+                        return;
+                    }
+                    string mismatch = await FindSizeMismatchAsync(frames);
+                    if (isClosing)
+                    {
+                        return;
+                    }
+                    if (mismatch != null)
+                    {
+                        MessageBox.Show(mismatch, "帧尺寸不一致", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    }
+                    else if (EnsureOutputDir(dir))
+                    {
+                        string arguments;
+                        try
+                        {
+                            arguments = WebpArgs.BuildAnimation(frames, frameDuration, loopTimes, quality, isLossless, outPath);
+                        }
+                        catch (ArgumentException ex)
+                        {
+                            MessageBox.Show("命令行组装失败：" + ex.Message, "内部错误", MessageBoxButton.OK, MessageBoxImage.Error);
+                            return;
+                        }
+                        await RunConvertAsync("img2webp.exe", arguments, "生成 WebP", outPath);
+                    }
+                }
+            }
+            finally
+            {
+                isStarting = false;
+            }
+        }
+
+        /// <summary>
+        /// GIF → WebP，默认沿用源文件名。
+        /// </summary>
+        private async void Gif2Webp_Click(object sender, RoutedEventArgs e)
+        {
+            if (!TryBeginOperation())
+            {
+                return;
+            }
+            try
+            {
+                OpenFileDialog ofd = new OpenFileDialog
+                {
+                    InitialDirectory = DialogStartDirectory(),
+                    Title = "请选择要转换的 GIF",
+                    Multiselect = false,
+                    Filter = "动图文件(gif)|*.gif",
+                    RestoreDirectory = true
+                };
+                if (ofd.ShowDialog() != true || !TryReadQuality(out var quality, out var isLossless))
+                {
+                    return;
+                }
+                string input = ofd.FileNames[0];
+                RememberDirectory(ofd.FileNames);
+                string dir = ResolveOutputDir(input);
+                if (dir == null)
+                {
+                    return;
+                }
+                string outPath = ResolveOutputPath(dir, Path.GetFileNameWithoutExtension(input) + ".webp");
+                if (outPath != null && ConfirmOverwrite(outPath, new string[1] { input }) && EnsureOutputDir(dir))
+                {
+                    string arguments;
+                    try
+                    {
+                        arguments = WebpArgs.BuildGif(input, quality, isLossless, outPath);
+                    }
+                    catch (ArgumentException ex)
+                    {
+                        MessageBox.Show("命令行组装失败：" + ex.Message, "内部错误", MessageBoxButton.OK, MessageBoxImage.Error);
+                        return;
+                    }
+                    await RunConvertAsync("gif2webp.exe", arguments, "转换 GIF", outPath);
+                }
+            }
+            finally
+            {
+                isStarting = false;
+            }
+        }
+
+        /// <summary>
+        /// 统一的转换执行：忙碌状态、已用时提示、完成/取消/失败三种收尾。
+        /// </summary>
+        private async Task RunConvertAsync(string exeName, string arguments, string action, string outPath)
+        {
+            cancelRequested = false;
+            SetBusy(true);
+            SetStatus(action + "中，请稍候…");
+            Stopwatch watch = Stopwatch.StartNew();
+            DispatcherTimer ticker = new DispatcherTimer
+            {
+                Interval = TimeSpan.FromMilliseconds(500.0)
+            };
+            ticker.Tick += (s, e) =>
+            {
+                SetStatus(action + "中… 已用 " + (int)watch.Elapsed.TotalSeconds + " 秒");
+            };
+            ticker.Start();
+            bool success = false;
+            try
+            {
+                success = await RunToolAsync(exeName, arguments, action);
+            }
+            finally
+            {
+                ticker.Stop();
+                SetBusy(false);
+            }
+            if (!isClosing)
+            {
+                if (success)
+                {
+                    SetStatus(action + "完成：" + Path.GetFileName(outPath));
+                    NotifyDone(outPath);
+                }
+                else if (cancelRequested)
+                {
+                    SetStatus(action + "已取消（输出文件如果已生成，可能不完整）");
+                }
+                else
+                {
+                    SetStatus(action + "失败");
+                }
+            }
+        }
+
+        /// <summary>
+        /// 取消正在运行的转换：杀掉工具进程，等待流程自然收尾。
+        /// </summary>
+        private void Cancel_Convert_Click(object sender, RoutedEventArgs e)
+        {
+            if (!isBusy || cancelRequested)
+            {
+                return;
+            }
+            cancelRequested = true;
+            cancel_convert.IsEnabled = false;
+            SetStatus("正在取消…");
+            try
+            {
+                if (activeProcess != null && !activeProcess.HasExited)
+                {
+                    activeProcess.Kill(entireProcessTree: true);
+                }
+            }
+            catch
+            {
+            }
+        }
+
+
+        /// <summary>
+        /// 用 vwebp 预览 webp。
+        /// </summary>
+        private void check_file_Click(object sender, RoutedEventArgs e)
+        {
+            OpenFileDialog openFileDialog = new OpenFileDialog();
+            openFileDialog.InitialDirectory = DialogStartDirectory();
+            openFileDialog.Title = "选择要预览的 webp";
+            openFileDialog.Multiselect = false;
+            openFileDialog.Filter = "图片文件(webp)|*.webp";
+            openFileDialog.RestoreDirectory = true;
+            if (openFileDialog.ShowDialog() == true)
+            {
+                RememberDirectory(openFileDialog.FileNames);
+                LaunchTool("vwebp.exe", "\"" + openFileDialog.FileNames[0] + "\"");
+            }
+        }
+
+
+        /// <summary>
+        /// 定位工具：程序目录优先，其次程序目录下的 tools 子目录；不依赖进程工作目录。
+        /// </summary>
+        private static string ToolPath(string exeName)
+        {
+            string baseDirectory = AppDomain.CurrentDomain.BaseDirectory;
+            string[] array = new string[2]
+            {
+                Path.Combine(baseDirectory, exeName),
+                Path.Combine(baseDirectory, "tools", exeName)
+            };
+            string[] array2 = array;
+            foreach (string text in array2)
+            {
+                if (File.Exists(text))
+                {
+                    return text;
+                }
+            }
+            MessageBox.Show("找不到 " + exeName + "。\n请确认它和本程序放在同一目录下：\n" + baseDirectory, "缺少工具", MessageBoxButton.OK, MessageBoxImage.Error);
+            return null;
+        }
+
+        /// <summary>
+        /// 执行工具并等待结束。等待放到线程池，带 10 分钟超时，并回显工具的错误输出。
+        /// </summary>
+        private async Task<bool> RunToolAsync(string exeName, string arguments, string action)
+        {
+            string exe = ToolPath(exeName);
+            if (exe == null)
+            {
+                return false;
+            }
+            try
+            {
+                ProcessStartInfo startInfo = new ProcessStartInfo(exe, arguments)
+                {
+                    CreateNoWindow = true,
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                };
+                Process process = new Process();
+                try
+                {
+                    process.StartInfo = startInfo;
+                    process.Start();
+                    activeProcess = process;
+                    Task<string> stdoutTask = process.StandardOutput.ReadToEndAsync();
+                    Task<string> stderrTask = process.StandardError.ReadToEndAsync();
+                    using (CancellationTokenSource timeout = new CancellationTokenSource(ToolTimeoutMilliseconds))
+                    {
+                        Task waitTask = Task.Run(() =>
+                        {
+                            process.WaitForExit();
+                        });
+                        if (await Task.WhenAny(waitTask, Task.Delay(-1, timeout.Token)) != waitTask)
+                        {
+                            try
+                            {
+                                process.Kill(entireProcessTree: true);
+                            }
+                            catch
+                            {
+                            }
+                            await Task.WhenAny(waitTask, Task.Delay(5000));
+                            try
+                            {
+                                await Task.WhenAll(stdoutTask, stderrTask);
+                            }
+                            catch
+                            {
+                            }
+                            if (!isClosing && !cancelRequested)
+                            {
+                                MessageBox.Show(action + "超时（超过 " + ToolTimeoutMilliseconds / 60000 + " 分钟没有结束），已强制终止工具进程。\n\n图片数量太多或单帧过大时，可以分几次生成。", "超时", MessageBoxButton.OK, MessageBoxImage.Warning);
+                            }
+                            return false;
+                        }
+                        timeout.Cancel();
+                    }
+                    string error = (await stderrTask).Trim();
+                    string output = (await stdoutTask).Trim();
+                    if (process.ExitCode == 0)
+                    {
+                        return true;
+                    }
+                    if (error.Length == 0)
+                    {
+                        error = output;
+                    }
+                    if (error.Length == 0)
+                    {
+                        error = "（工具没有输出信息）";
+                    }
+                    if (!isClosing && !cancelRequested)
+                    {
+                        MessageBox.Show(action + "失败，退出码 " + process.ExitCode + "。\n\n" + error, "失败", MessageBoxButton.OK, MessageBoxImage.Error);
+                    }
+                    return false;
+                }
+                finally
+                {
+                    if (process != null)
+                    {
+                        process.Dispose();
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("无法启动 " + exeName + "：" + ex.Message, "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+                return false;
+            }
+            finally
+            {
+                activeProcess = null;
+            }
+        }
+
+        /// <summary>
+        /// 启动窗口类工具（vwebp），不等待其退出。
+        /// </summary>
+        private static void LaunchTool(string exeName, string arguments)
+        {
+            string text = ToolPath(exeName);
+            if (text == null)
+            {
+                return;
+            }
+            try
+            {
+                ProcessStartInfo processStartInfo = new ProcessStartInfo(text, arguments);
+                processStartInfo.CreateNoWindow = true;
+                processStartInfo.UseShellExecute = false;
+                Process.Start(processStartInfo);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("无法启动 " + exeName + "：" + ex.Message, "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+    }
+}
