@@ -141,6 +141,7 @@ namespace webptool
             }
             catch
             {
+                // 打开资源管理器失败（如被策略禁用）只影响便利功能，生成结果不受影响
             }
         }
 
@@ -231,8 +232,15 @@ namespace webptool
         /// </summary>
         protected override void OnClosed(EventArgs e)
         {
-            thumbnailCts?.Dispose();
-            thumbnailCts = null;
+            // 只 Cancel：CTS 一定已经交给 LoadThumbnailsAsync，
+            // 由它的 finally 释放；这里再 Dispose 会与正在读取 token 的任务冲突。
+            thumbnailCts?.Cancel();
+
+            // 不要 Dispose addPathsGate：关窗时 AddPaths / Clear_Click 的 await 续体
+            // 可能仍在门外等待或即将执行 finally 里的 Release()，
+            // 此时 Dispose 会让 Release/WaitAsync 抛 ObjectDisposedException，
+            // 而这些是 async void 事件链，异常会冒泡到 UI 线程导致进程崩溃。
+            // SemaphoreSlim 未用过 AvailableWaitHandle，不持有内核句柄，不 Dispose 无泄漏。
             base.OnClosed(e);
         }
         #endregion

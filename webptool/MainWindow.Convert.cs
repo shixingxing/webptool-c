@@ -97,6 +97,10 @@ namespace webptool
             {
                 openFolderDialog.InitialDirectory = text;
             }
+            else
+            {
+                openFolderDialog.InitialDirectory = DialogStartDirectory();
+            }
             if (openFolderDialog.ShowDialog() == true)
             {
                 outDir.Text = openFolderDialog.FolderName;
@@ -114,7 +118,11 @@ namespace webptool
                 text = (string.IsNullOrEmpty(fallbackFile) ? null : Path.GetDirectoryName(fallbackFile));
                 if (string.IsNullOrEmpty(text))
                 {
-                    text = Environment.CurrentDirectory;
+                    // 没有第一张图可推断、用户也没填时不要用 CurrentDirectory：
+                    // 它会随进程启动方式变化，结果不可预期，直接要求用户显式指定。
+                    MessageBox.Show("请先在「输出到」里填写一个目录。", "输出目录不可用",
+                        MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return null;
                 }
             }
             if (text.IndexOfAny(Path.GetInvalidPathChars()) >= 0)
@@ -142,8 +150,6 @@ namespace webptool
             }
         }
 
-        /// <summary>
-        /// 拼出输出文件路径：留空自动命名，补 .webp 后缀，并做文件名合法性校验。
         /// <summary>
         /// 转换前的公共步骤：解析输出目录、拼文件名、确认覆盖。
         /// 返回 false 表示用户放弃或校验没通过——序列和 GIF 两个入口共用这一套顺序。
@@ -250,13 +256,11 @@ namespace webptool
             }
             catch
             {
+                // 坏图或 WPF 解不了的格式（如 webp）：返回 null，由 FrameSizeCheck 跳过该帧
                 return null;
             }
         }
 
-        /// <summary>
-        /// 图片序列 → 动图 WebP。一次取快照，预检与命令行都用它，避免中途改列表导致校验与生成不一致。
-        /// </summary>
         /// <summary>
         /// 图片序列 → 动图 WebP。一次取快照，预检与命令行都用它，避免中途改列表导致校验与生成不一致。
         /// </summary>
@@ -448,6 +452,7 @@ namespace webptool
             }
             catch
             {
+                // 进程可能刚好自行退出；取消流程继续走到 RunToolAsync 的正常收尾
             }
         }
 
@@ -516,7 +521,7 @@ namespace webptool
             }
             catch
             {
-                // 可能刚好自己退出了
+                // 超时杀进程时它可能刚好自己退出了，属正常竞态
             }
 
             // 等它真正退出，最多再给 5 秒

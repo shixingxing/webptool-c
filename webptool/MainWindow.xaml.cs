@@ -73,10 +73,9 @@ namespace webptool
             string[] files = PickImages("选择要合成的图片序列");
             if (files != null)
             {
-                items.Clear();
-                manualOrder = false;
-                thumbnailCts?.Cancel();
-                await AddPaths(files);
+                // 清空与添加放在同一把门里：否则上一次拖入的 await 续体
+                // 可能在这次 Clear 之后把旧文件填回来。
+                await AddPaths(files, clearFirst: true);
             }
         }
 
@@ -137,9 +136,36 @@ namespace webptool
         }
 
         /// <summary>
+        /// 添加图片的串行门：Select_File 会先 Clear 再 AddPaths，若两次 AddPaths 并发，
+        /// 各自的 await 续体可能交错，导致同一文件被加入两次或清空后又被旧任务填回。
+        /// 用 SemaphoreSlim 把整段流程串行化（不用 lock，因为有 await）。
+        /// </summary>
+        private readonly SemaphoreSlim addPathsGate = new SemaphoreSlim(1, 1);
+
+        /// <summary>
         /// 把一批路径加入列表：文件直接收，文件夹取顶层图片；重复路径（忽略大小写）跳过。返回新增数量。
         /// </summary>
-        private async Task<int> AddPaths(IEnumerable<string> paths)
+        private async Task<int> AddPaths(IEnumerable<string> paths, bool clearFirst = false)
+        {
+            await addPathsGate.WaitAsync();
+            try
+            {
+                if (clearFirst)
+                {
+                    thumbnailCts?.Cancel();
+                    items.Clear();
+                    manualOrder = false;
+                    SetStatus("就绪");
+                }
+                return await AddPathsCore(paths);
+            }
+            finally
+            {
+                addPathsGate.Release();
+            }
+        }
+
+        private async Task<int> AddPathsCore(IEnumerable<string> paths)
         {
             List<string> candidates = await Task.Run(() => ExpandPaths(paths));
             if (isBusy)
@@ -184,6 +210,17 @@ namespace webptool
             }
             if (incoming.Count > 0)
             {
+                // 上面两次 await 期间用户可能又拖入同一批文件；
+                // 按此刻最新的 items 再过滤一次，否则会混进重复帧。
+                List<ImageItem> fresh = PathFilter.SelectNew(
+                    incoming, items.Select((ImageItem i) => i.FilePath), (ImageItem i) => i.FilePath,
+                    out int addedDuplicates);
+                duplicated += addedDuplicates;
+                incoming = fresh;
+            }
+
+            if (incoming.Count > 0)
+            {
                 List<ImageItem> merged = items.Concat(incoming).ToList();
                 if (manualOrder)
                 {
@@ -221,6 +258,8 @@ namespace webptool
                 }
                 catch
                 {
+                    // 单个路径无权访问/已失效就跳过它，其余照常加入；
+                    // 全部失败时 BuildAddStatus 会给出"没有新增"的明确提示。
                 }
             }
             return list;
@@ -271,14 +310,26 @@ namespace webptool
             }
         }
 
-        private void Clear_Click(object sender, RoutedEventArgs e)
+        private async void Clear_Click(object sender, RoutedEventArgs e)
         {
-            if (!isBusy)
+            if (isBusy)
             {
-                thumbnailCts?.Cancel();
-                items.Clear();
-                manualOrder = false;
-                SetStatus("列表已清空");
+                return;
+            }
+            await addPathsGate.WaitAsync();
+            try
+            {
+                if (!isBusy)
+                {
+                    thumbnailCts?.Cancel();
+                    items.Clear();
+                    manualOrder = false;
+                    SetStatus("列表已清空");
+                }
+            }
+            finally
+            {
+                addPathsGate.Release();
             }
         }
 
@@ -292,7 +343,7 @@ namespace webptool
 
         private void file_list_KeyDown(object sender, KeyEventArgs e)
         {
-            if ((int)e.Key == 32 && !isBusy)
+            if (e.Key == Key.Delete && !isBusy)
             {
                 RemoveSelected();
                 e.Handled = true;
@@ -391,18 +442,23 @@ namespace webptool
             List<ImageItem> list = items.Where((ImageItem i) => i.Thumbnail == null && !i.ThumbnailFailed).ToList();
             if (list.Count != 0)
             {
+                // 只 Cancel，把 CTS 交给任务自己：旧任务仍持有旧 token，
+                // 这里立刻 Dispose 会让它后续读 IsCancellationRequested 时抛异常。
+                // LoadThumbnailsAsync 的 finally 会负责释放它自己的 CTS。
                 thumbnailCts?.Cancel();
-                thumbnailCts?.Dispose();
-                thumbnailCts = new CancellationTokenSource();
-                _ = LoadThumbnailsAsync(list, thumbnailCts.Token);
+                CancellationTokenSource cts = new CancellationTokenSource();
+                thumbnailCts = cts;
+                _ = LoadThumbnailsAsync(list, cts);
             }
         }
 
         /// <summary>
         /// 分批解码缩略图，每批之间让出 UI 线程；被取消时直接放弃本轮。
+        /// CTS 由本方法持有并在结束时释放——发起方不能提前 Dispose。
         /// </summary>
-        private async Task LoadThumbnailsAsync(List<ImageItem> targets, CancellationToken token)
+        private async Task LoadThumbnailsAsync(List<ImageItem> targets, CancellationTokenSource cts)
         {
+            CancellationToken token = cts.Token;
             try
             {
                 for (int offset = 0; offset < targets.Count; offset += ThumbnailBatchSize)
@@ -441,9 +497,21 @@ namespace webptool
             }
             catch (OperationCanceledException)
             {
+                // 新一轮添加或关窗取消了本轮解码，正常退出
             }
             catch
             {
+                // 缩略图只是装饰，解码失败不能影响主流程；坏图由 LoadThumbnail 返回 null 标记
+            }
+            finally
+            {
+                // 本轮任务结束，它持有的 CTS 可以安全释放了。
+                // 若 thumbnailCts 仍指向它，清掉引用，避免下一轮 Cancel 到已释放的实例。
+                if (ReferenceEquals(thumbnailCts, cts))
+                {
+                    thumbnailCts = null;
+                }
+                cts.Dispose();
             }
         }
 
@@ -466,6 +534,7 @@ namespace webptool
             }
             catch
             {
+                // 坏图 / 不支持的格式：返回 null 让调用方标记 ThumbnailFailed，避免每次追加都重试
                 return null;
             }
         }

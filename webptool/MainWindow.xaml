@@ -27,21 +27,21 @@
         <WrapPanel Grid.Row="0" Orientation="Horizontal">
             <StackPanel Orientation="Horizontal" Margin="0,0,16,4">
                 <Label Content="帧率" Padding="0" VerticalAlignment="Center"/>
-                <TextBox Name="frame" Text="24" Width="52" MaxLength="3" Margin="6,0,0,0"
+                <TextBox Name="frame" Text="24" Width="72" MaxLength="3" Margin="6,0,0,0"
                          VerticalContentAlignment="Center" ToolTip="源图片的帧率，1~240"/>
                 <Label Content="fps" Padding="0" VerticalAlignment="Center" Margin="4,0,0,0"/>
             </StackPanel>
 
             <StackPanel Orientation="Horizontal" Margin="0,0,16,4">
                 <Label Content="质量" Padding="0" VerticalAlignment="Center"/>
-                <TextBox Name="zip" Text="90" Width="52" MaxLength="3" Margin="6,0,0,0"
+                <TextBox Name="zip" Text="90" Width="72" MaxLength="3" Margin="6,0,0,0"
                          VerticalContentAlignment="Center" ToolTip="压缩质量 0~100，越大画质越好、体积越大"/>
                 <Label Content="0~100" Padding="0" VerticalAlignment="Center" Margin="4,0,0,0"/>
             </StackPanel>
 
             <StackPanel Orientation="Horizontal" Margin="0,0,16,4">
                 <Label Content="循环" Padding="0" VerticalAlignment="Center"/>
-                <TextBox Name="loopCount" Text="0" Width="52" MaxLength="5" Margin="6,0,0,0"
+                <TextBox Name="loopCount" Text="0" Width="88" MaxLength="5" Margin="6,0,0,0"
                          VerticalContentAlignment="Center" ToolTip="播放次数，0 = 无限循环"/>
                 <Label Content="次（0=无限）" Padding="0" VerticalAlignment="Center" Margin="4,0,0,0"/>
             </StackPanel>
@@ -67,7 +67,7 @@
             <Button Grid.Column="2" Name="btnBrowseOut" Content="浏览…" Padding="10,3" Click="Browse_Out_Click"/>
 
             <Label Grid.Column="3" Content="文件名" Padding="0" VerticalAlignment="Center" Margin="14,0,0,0"/>
-            <TextBox Grid.Column="4" Name="outName" Text="" Width="150" Margin="6,0,0,0"
+            <TextBox Grid.Column="4" Name="outName" Text="" Width="200" Margin="6,0,0,0"
                      VerticalContentAlignment="Center"
                      ToolTip="留空则自动命名：图片序列 → output.webp；GIF → 原文件名.webp"/>
         </Grid>

@@ -30,7 +30,7 @@ publish.ps1           一键发布脚本
 
 ## 构建
 
-需要 .NET 8 SDK（更高版本 SDK 也能构建 `net8.0-windows`）。
+需要 .NET 10 SDK（目标框架 `net10.0-windows`，LTS 支持至 2028-11）。
 
 ```powershell
 # 开发调试：构建后 tools\*.exe 会自动复制到输出目录
@@ -53,7 +53,7 @@ pwsh -File publish.ps1
 
 ## 运行
 
-发布包里的 `webptool.exe` 需要 **.NET 8 桌面运行时**（Windows Desktop Runtime）。系统没有时 Windows 会提示下载安装；
+发布包里的 `webptool.exe` 需要 **.NET 10 桌面运行时**（Windows Desktop Runtime）。系统没有时 Windows 会提示下载安装；
 或者用 `pwsh -File publish.ps1 -SelfContained` 打一个自带运行时的版本。
 
 `webptool.exe` 必须和 `img2webp.exe`、`gif2webp.exe`、`vwebp.exe`、`freeglut.dll` 放在同一目录
