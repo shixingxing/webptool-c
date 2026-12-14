@@ -162,7 +162,9 @@ namespace webptool
             ListViewItem listViewItem = FindAncestor<ListViewItem>((DependencyObject)((inputElement is DependencyObject) ? inputElement : null));
             if (listViewItem == null)
             {
-                return items.Count;
+                // 没命中行有两种情况：列头/首行上方 → 插到最前；最后一行下方 → 插到最后。
+                // 以前一律返回 items.Count，导致"拖到列头松手"会把图片甩到末尾。
+                return IsAboveFirstVisibleRow(point) ? 0 : items.Count;
             }
             int index = file_list.ItemContainerGenerator.IndexFromContainer(listViewItem);
             if (index < 0)
@@ -172,6 +174,19 @@ namespace webptool
             Point rowTop = listViewItem.TranslatePoint(new Point(0.0, 0.0), file_list);
             // 落在行的上半部分就插到它前面，否则插到后面
             return (point.Y < rowTop.Y + listViewItem.ActualHeight / 2.0) ? index : (index + 1);
+        }
+
+        /// <summary>指针是否在第一个可见行之上（列头区域或顶部空白）。</summary>
+        private bool IsAboveFirstVisibleRow(Point point)
+        {
+            for (int i = 0; i < items.Count; i++)
+            {
+                if (file_list.ItemContainerGenerator.ContainerFromIndex(i) is ListViewItem row && row.IsVisible)
+                {
+                    return point.Y < row.TranslatePoint(new Point(0.0, 0.0), file_list).Y;
+                }
+            }
+            return false;
         }
 
         /// <summary>
@@ -235,12 +250,12 @@ namespace webptool
                 return double.NaN;
             }
             Point val;
-            if (index < items.Count && file_list.ItemContainerGenerator.ContainerFromIndex(index) is ListViewItem { IsVisible: not false } listViewItem)
+            if (index < items.Count && file_list.ItemContainerGenerator.ContainerFromIndex(index) is ListViewItem listViewItem && listViewItem.IsVisible)
             {
                 val = listViewItem.TranslatePoint(new Point(0.0, 0.0), file_list);
                 return val.Y;
             }
-            if (file_list.ItemContainerGenerator.ContainerFromIndex(items.Count - 1) is ListViewItem { IsVisible: not false } listViewItem2)
+            if (file_list.ItemContainerGenerator.ContainerFromIndex(items.Count - 1) is ListViewItem listViewItem2 && listViewItem2.IsVisible)
             {
                 val = listViewItem2.TranslatePoint(new Point(0.0, listViewItem2.ActualHeight), file_list);
                 return val.Y;
