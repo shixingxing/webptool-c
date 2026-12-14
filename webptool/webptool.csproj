@@ -6,7 +6,7 @@
     <UseWPF>true</UseWPF>
     <AssemblyName>webptool</AssemblyName>
     <RootNamespace>webptool</RootNamespace>
-    <Version>1.1.0</Version>
+    <Version>1.2.0</Version>
     <Product>WebP Tool</Product>
     <Description>img2webp / gif2webp / vwebp 的图形界面外壳</Description>
   </PropertyGroup>

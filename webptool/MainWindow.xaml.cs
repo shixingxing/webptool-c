@@ -1,7 +1,6 @@
 ﻿using System;
 using System.Collections;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -12,7 +11,6 @@ using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Markup;
-using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Microsoft.Win32;
@@ -168,8 +166,13 @@ namespace webptool
                     accepted.Add(path);
                 }
             }
-            List<ImageItem> list = ((accepted.Count <= 0) ? new List<ImageItem>() : (await Task.Run(() => accepted.Select((string p) => new ImageItem(p)).ToList())));
-            List<ImageItem> incoming = list;
+            // 读文件大小也是 IO，和目录枚举一起放后台
+            List<ImageItem> incoming = new List<ImageItem>();
+            if (accepted.Count > 0)
+            {
+                incoming = await Task.Run(() => accepted.Select(p => new ImageItem(p)).ToList());
+            }
+
             if (isClosing)
             {
                 return 0;
@@ -335,24 +338,34 @@ namespace webptool
         /// </summary>
         private void MoveSelected(int direction)
         {
-            if (!isBusy && items.Count >= 2)
+            if (isBusy || items.Count < 2)
             {
-                int selectedIndex = file_list.SelectedIndex;
-                if (selectedIndex < 0)
-                {
-                    SetStatus("请先选中一张图片，再上移 / 下移");
-                }
-                else if ((direction >= 0 || selectedIndex != 0) && (direction <= 0 || selectedIndex != items.Count - 1))
-                {
-                    int target = selectedIndex + direction; // 上移/下移就是把当前项换到相邻位置
-                    items.Move(selectedIndex, target);
-                    Renumber();
-                    manualOrder = true;
-                    file_list.SelectedIndex = target;
-                    file_list.ScrollIntoView(items[target]);
-                    SetStatus("已手动调整顺序；之后追加的图片会排到末尾");
-                }
+                return;
             }
+
+            int index = file_list.SelectedIndex;
+            if (index < 0)
+            {
+                SetStatus("请先选中一张图片，再上移 / 下移");
+                return;
+            }
+            if (direction < 0 && index == 0)
+            {
+                return; // 已经在最前
+            }
+            if (direction > 0 && index == items.Count - 1)
+            {
+                return; // 已经在最后
+            }
+
+            int target = index + direction;
+            items.Move(index, target);
+            Renumber();
+
+            manualOrder = true;
+            file_list.SelectedIndex = target;
+            file_list.ScrollIntoView(items[target]);
+            SetStatus("已手动调整顺序；之后追加的图片会排到末尾");
         }
 
         /// <summary>

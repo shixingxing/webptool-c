@@ -1,16 +1,11 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Documents;
-using System.Windows.Input;
-using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Microsoft.Win32;
@@ -149,6 +144,51 @@ namespace webptool
 
         /// <summary>
         /// 拼出输出文件路径：留空自动命名，补 .webp 后缀，并做文件名合法性校验。
+        /// <summary>
+        /// 转换前的公共步骤：解析输出目录、拼文件名、确认覆盖。
+        /// 返回 false 表示用户放弃或校验没通过——序列和 GIF 两个入口共用这一套顺序。
+        /// </summary>
+        private bool TryPrepareTarget(string fallbackFile, string defaultName, IEnumerable<string> inputs,
+            out string dir, out string outPath)
+        {
+            dir = ResolveOutputDir(fallbackFile);
+            if (dir == null)
+            {
+                outPath = null;
+                return false;
+            }
+
+            outPath = ResolveOutputPath(dir, defaultName);
+            if (outPath == null)
+            {
+                return false;
+            }
+
+            return ConfirmOverwrite(outPath, inputs);
+        }
+
+        /// <summary>
+        /// 组装命令行。参数非法时弹窗并返回 false：
+        /// 调用链是 async void，异常跑到外面会直接崩掉进程。
+        /// </summary>
+        private static bool TryBuildArgs(Func<string> build, out string arguments)
+        {
+            try
+            {
+                arguments = build();
+                return true;
+            }
+            catch (ArgumentException ex)
+            {
+                arguments = null;
+                MessageBox.Show("命令行组装失败：" + ex.Message, "内部错误",
+                    MessageBoxButton.OK, MessageBoxImage.Error);
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// 拼出输出文件路径：留空自动命名，补 .webp 后缀，并做文件名合法性校验。
         /// </summary>
         private string ResolveOutputPath(string dir, string defaultName)
         {
@@ -167,7 +207,18 @@ namespace webptool
                 MessageBox.Show(error + "\n\n当前值：" + text, "文件名不合法", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return null;
             }
-            return Path.Combine(dir, text);
+            string fullPath = Path.Combine(dir, text);
+
+            // Windows 传统路径上限 260：留点余量提前拦住，否则只能看到工具抛的晦涩错误
+            if (fullPath.Length > 240)
+            {
+                MessageBox.Show("完整路径太长（" + fullPath.Length + " 个字符，建议不超过 240）：\n" + fullPath +
+                                "\n\n请换一个更短的输出目录或文件名。", "路径过长",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                return null;
+            }
+
+            return fullPath;
         }
 
 
@@ -206,59 +257,66 @@ namespace webptool
         /// <summary>
         /// 图片序列 → 动图 WebP。一次取快照，预检与命令行都用它，避免中途改列表导致校验与生成不一致。
         /// </summary>
+        /// <summary>
+        /// 图片序列 → 动图 WebP。一次取快照，预检与命令行都用它，避免中途改列表导致校验与生成不一致。
+        /// </summary>
         private async void Save_File_Click(object sender, RoutedEventArgs e)
         {
             if (!TryBeginOperation())
             {
                 return;
             }
+
             try
             {
                 if (items.Count == 0)
                 {
-                    MessageBox.Show("请先添加要合成的图片（选择文件，或直接把图片/文件夹拖进窗口）。", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
+                    MessageBox.Show("请先添加要合成的图片（选择文件，或直接把图片/文件夹拖进窗口）。", "提示",
+                        MessageBoxButton.OK, MessageBoxImage.Information);
+                    return;
                 }
-                else
+
+                if (!TryReadAnimationParams(out int frameDuration, out int loopTimes, out int quality, out bool isLossless))
                 {
-                    if (!TryReadAnimationParams(out var frameDuration, out var loopTimes, out var quality, out var isLossless))
-                    {
-                        return;
-                    }
-                    List<string> frames = items.Select((ImageItem i) => i.FilePath).ToList();
-                    string dir = ResolveOutputDir(frames[0]);
-                    if (dir == null)
-                    {
-                        return;
-                    }
-                    string outPath = ResolveOutputPath(dir, "output.webp");
-                    if (outPath == null || !ConfirmOverwrite(outPath, frames))
-                    {
-                        return;
-                    }
-                    string mismatch = await FindSizeMismatchAsync(frames);
-                    if (isClosing)
-                    {
-                        return;
-                    }
-                    if (mismatch != null)
-                    {
-                        MessageBox.Show(mismatch, "帧尺寸不一致", MessageBoxButton.OK, MessageBoxImage.Warning);
-                    }
-                    else if (EnsureOutputDir(dir))
-                    {
-                        string arguments;
-                        try
-                        {
-                            arguments = WebpArgs.BuildAnimation(frames, frameDuration, loopTimes, quality, isLossless, outPath);
-                        }
-                        catch (ArgumentException ex)
-                        {
-                            MessageBox.Show("命令行组装失败：" + ex.Message, "内部错误", MessageBoxButton.OK, MessageBoxImage.Error);
-                            return;
-                        }
-                        await RunConvertAsync("img2webp.exe", arguments, "生成 WebP", outPath);
-                    }
+                    return;
                 }
+
+                // 取一份快照：预检、覆盖判断、命令行都用它，
+                // 这样预检期间用户改列表也不会出现"校验 A 组、生成 B 组"
+                List<string> frames = items.Select(i => i.FilePath).ToList();
+
+                if (!TryPrepareTarget(frames[0], "output.webp", frames, out string dir, out string outPath))
+                {
+                    return;
+                }
+
+                // 预检要挨个读文件头，给个状态提示，免得像卡住
+                SetStatus("正在检查 " + frames.Count + " 帧的尺寸…");
+                string mismatch = await FindSizeMismatchAsync(frames);
+                if (isClosing)
+                {
+                    return; // 预检期间用户关窗了，别再往已关闭的窗口上弹框
+                }
+                if (mismatch != null)
+                {
+                    SetStatus("帧尺寸不一致，已中止");
+                    MessageBox.Show(mismatch, "帧尺寸不一致", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+
+                if (!EnsureOutputDir(dir))
+                {
+                    return;
+                }
+
+                if (!TryBuildArgs(
+                        () => WebpArgs.BuildAnimation(frames, frameDuration, loopTimes, quality, isLossless, outPath),
+                        out string arguments))
+                {
+                    return;
+                }
+
+                await RunConvertAsync("img2webp.exe", arguments, "生成 WebP", outPath);
             }
             finally
             {
@@ -266,15 +324,14 @@ namespace webptool
             }
         }
 
-        /// <summary>
-        /// GIF → WebP，默认沿用源文件名。
-        /// </summary>
+        /// <summary>GIF → WebP，默认沿用源文件名。</summary>
         private async void Gif2Webp_Click(object sender, RoutedEventArgs e)
         {
             if (!TryBeginOperation())
             {
                 return;
             }
+
             try
             {
                 OpenFileDialog ofd = new OpenFileDialog
@@ -285,32 +342,38 @@ namespace webptool
                     Filter = "动图文件(gif)|*.gif",
                     RestoreDirectory = true
                 };
-                if (ofd.ShowDialog() != true || !TryReadQuality(out var quality, out var isLossless))
+
+                if (ofd.ShowDialog() != true)
+                {
+                    return; // 取消
+                }
+
+                if (!TryReadQuality(out int quality, out bool isLossless))
                 {
                     return;
                 }
+
                 string input = ofd.FileNames[0];
                 RememberDirectory(ofd.FileNames);
-                string dir = ResolveOutputDir(input);
-                if (dir == null)
+
+                // 默认沿用 gif 的文件名（GetFileNameWithoutExtension：文件名里有多个点也不丢信息）
+                if (!TryPrepareTarget(input, Path.GetFileNameWithoutExtension(input) + ".webp", new[] { input },
+                        out string dir, out string outPath))
                 {
                     return;
                 }
-                string outPath = ResolveOutputPath(dir, Path.GetFileNameWithoutExtension(input) + ".webp");
-                if (outPath != null && ConfirmOverwrite(outPath, new string[1] { input }) && EnsureOutputDir(dir))
+
+                if (!EnsureOutputDir(dir))
                 {
-                    string arguments;
-                    try
-                    {
-                        arguments = WebpArgs.BuildGif(input, quality, isLossless, outPath);
-                    }
-                    catch (ArgumentException ex)
-                    {
-                        MessageBox.Show("命令行组装失败：" + ex.Message, "内部错误", MessageBoxButton.OK, MessageBoxImage.Error);
-                        return;
-                    }
-                    await RunConvertAsync("gif2webp.exe", arguments, "转换 GIF", outPath);
+                    return;
                 }
+
+                if (!TryBuildArgs(() => WebpArgs.BuildGif(input, quality, isLossless, outPath), out string arguments))
+                {
+                    return;
+                }
+
+                await RunConvertAsync("gif2webp.exe", arguments, "转换 GIF", outPath);
             }
             finally
             {
@@ -440,6 +503,45 @@ namespace webptool
         /// <summary>
         /// 执行工具并等待结束。等待放到线程池，带 10 分钟超时，并回显工具的错误输出。
         /// </summary>
+        /// <summary>
+        /// 超时收尾：杀掉工具进程、等它真正退出、把残留输出读完，再提示用户。
+        /// 抽出来是为了让 RunToolAsync 的主流程保持线性、一眼能读完。
+        /// </summary>
+        private async Task ReportTimeoutAsync(Process process, Task waitTask,
+            Task<string> stdoutTask, Task<string> stderrTask, string action)
+        {
+            try
+            {
+                process.Kill(entireProcessTree: true); // 连同子进程一起结束
+            }
+            catch
+            {
+                // 可能刚好自己退出了
+            }
+
+            // 等它真正退出，最多再给 5 秒
+            await Task.WhenAny(waitTask, Task.Delay(5000));
+
+            // 进程已经结束，读流会自然收尾；等它们结束，避免留下未观察的异常
+            try
+            {
+                await Task.WhenAll(stdoutTask, stderrTask);
+            }
+            catch
+            {
+                // 进程是被杀掉的，读到一半失败很正常
+            }
+
+            if (!isClosing && !cancelRequested)
+            {
+                MessageBox.Show(
+                    action + "超时（超过 " + ToolTimeoutMilliseconds / 60000 +
+                    " 分钟没有结束），已强制终止工具进程。\n\n" +
+                    "图片数量太多或单帧过大时，可以分几次生成。",
+                    "超时", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+
         private async Task<bool> RunToolAsync(string exeName, string arguments, string action)
         {
             string exe = ToolPath(exeName);
@@ -472,25 +574,7 @@ namespace webptool
                         });
                         if (await Task.WhenAny(waitTask, Task.Delay(-1, timeout.Token)) != waitTask)
                         {
-                            try
-                            {
-                                process.Kill(entireProcessTree: true);
-                            }
-                            catch
-                            {
-                            }
-                            await Task.WhenAny(waitTask, Task.Delay(5000));
-                            try
-                            {
-                                await Task.WhenAll(stdoutTask, stderrTask);
-                            }
-                            catch
-                            {
-                            }
-                            if (!isClosing && !cancelRequested)
-                            {
-                                MessageBox.Show(action + "超时（超过 " + ToolTimeoutMilliseconds / 60000 + " 分钟没有结束），已强制终止工具进程。\n\n图片数量太多或单帧过大时，可以分几次生成。", "超时", MessageBoxButton.OK, MessageBoxImage.Warning);
-                            }
+                            await ReportTimeoutAsync(process, waitTask, stdoutTask, stderrTask, action);
                             return false;
                         }
                         timeout.Cancel();
