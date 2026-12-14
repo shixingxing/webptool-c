@@ -20,6 +20,7 @@ namespace webptool
     /// <summary>参数读取、输出路径、生成、查看与外部进程调用。</summary>
     public partial class MainWindow : Window
     {
+        #region 参数读取
         private void Lossless_Changed(object sender, RoutedEventArgs e)
         {
             if (zip != null && lossless != null)
@@ -86,6 +87,9 @@ namespace webptool
         }
 
 
+        #endregion
+
+        #region 输出路径
         /// <summary>
         /// 选择输出目录。
         /// </summary>
@@ -167,6 +171,9 @@ namespace webptool
         }
 
 
+        #endregion
+
+        #region 生成
         /// <summary>
         /// 预检所有帧尺寸是否一致；判断逻辑在 FrameSizeCheck（可单测），这里只接 IO 并放后台。
         /// </summary>
@@ -382,6 +389,9 @@ namespace webptool
         }
 
 
+        #endregion
+
+        #region 查看
         /// <summary>
         /// 用 vwebp 预览 webp。
         /// </summary>
@@ -401,6 +411,9 @@ namespace webptool
         }
 
 
+        #endregion
+
+        #region 外部进程
         /// <summary>
         /// 定位工具：程序目录优先，其次程序目录下的 tools 子目录；不依赖进程工作目录。
         /// </summary>
@@ -543,5 +556,7 @@ namespace webptool
                 MessageBox.Show("无法启动 " + exeName + "：" + ex.Message, "错误", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
+        #endregion
+
     }
 }

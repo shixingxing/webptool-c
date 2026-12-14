@@ -19,6 +19,7 @@ namespace webptool
     /// <summary>界面辅助：列宽自适应、菜单状态、忙碌/状态栏、确认与关闭。</summary>
     public partial class MainWindow : Window
     {
+        #region 布局与菜单
         /// <summary>
         /// 列表尺寸变化时重算「目录」列宽。
         /// </summary>
@@ -82,6 +83,9 @@ double available = ((listScrollViewer != null && listScrollViewer.ViewportWidth 
         }
 
 
+        #endregion
+
+        #region 状态与提示
         /// <summary>
         /// 输出前检查：拦截“输出会覆盖输入图”，再询问是否覆盖已有文件。
         /// </summary>
@@ -171,6 +175,9 @@ double available = ((listScrollViewer != null && listScrollViewer.ViewportWidth 
             return true;
         }
 
+        #endregion
+
+        #region 关闭与释放
         /// <summary>
         /// 关窗前收尾：转换中先确认，确认后终止工具进程。
         /// </summary>
@@ -213,5 +220,7 @@ double available = ((listScrollViewer != null && listScrollViewer.ViewportWidth 
             thumbnailCts = null;
             base.OnClosed(e);
         }
+        #endregion
+
     }
 }

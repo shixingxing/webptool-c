@@ -22,53 +22,46 @@ namespace webptool
     /// <summary>主窗口：UI 事件、列表数据、命令行编排与进程调用。</summary>
     public partial class MainWindow : Window
     {
-        private static readonly HashSet<string> SupportedExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".png", ".jpg", ".jpeg", ".bmp", ".webp" };
+        // ===== 常量与只读字段 =====
+#pragma warning disable CA1802
+        // 这三个值不能用 const：const 会被编译器内联进所有使用处，
+        // 于是"改常量"对已编译代码完全无效（从 DLL 反编译恢复时就踩过这个坑）。
+        // CA1802 会建议把它们改回 const —— 在这里是有害建议，故显式抑制。
+        private static readonly string InternalDragFormat = "webptool/ImageItemPath";
+        private static readonly int ThumbnailBatchSize = 24;
+        private static readonly int ToolTimeoutMilliseconds = 10 * 60 * 1000;
+#pragma warning restore CA1802
+
+        private static readonly HashSet<string> SupportedExtensions =
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".png", ".jpg", ".jpeg", ".bmp", ".webp" };
 
         private readonly RangeObservableCollection<ImageItem> items = new RangeObservableCollection<ImageItem>();
 
+        // ===== 运行状态 =====
         private bool isBusy;
-
         private bool isClosing;
-
         private bool isStarting;
-
         private bool cancelRequested;
-
-        private static readonly string InternalDragFormat = "webptool/ImageItemPath";
-
-        private Point dragStartPoint;
-
-        private ImageItem dragCandidate;
-
-        private AdornerLayer adornerLayer;
-
-        private InsertionAdorner insertionAdorner;
-
-        private GridViewColumn dirColumn;
-
-        private DispatcherTimer autoScrollTimer;
-
-        private ScrollViewer listScrollViewer;
-
-        private bool scrollViewerHooked;
-
-        private bool isInternalDrag;
-
-        private double autoScrollDelta;
-
-        private Point lastDragPoint;
-
-        private CancellationTokenSource thumbnailCts;
-
-        private Process activeProcess;
-
         private bool manualOrder;
 
+        // ===== 拖拽排序 =====
+        private Point dragStartPoint;
+        private ImageItem dragCandidate;
+        private AdornerLayer adornerLayer;
+        private InsertionAdorner insertionAdorner;
+        private DispatcherTimer autoScrollTimer;
+        private ScrollViewer listScrollViewer;
+        private bool scrollViewerHooked;
+        private bool isInternalDrag;
+        private double autoScrollDelta;
+        private Point lastDragPoint;
+
+        // ===== 布局 / 缩略图 / 进程 / 对话框 =====
+        private GridViewColumn dirColumn;
+        private CancellationTokenSource thumbnailCts;
+        private Process activeProcess;
         private string lastDialogDirectory;
 
-        private static readonly int ThumbnailBatchSize = 24;
-
-        private static readonly int ToolTimeoutMilliseconds = 10 * 60 * 1000;
         public MainWindow()
         {
             InitializeComponent();

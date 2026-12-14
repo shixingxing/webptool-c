@@ -19,6 +19,7 @@ namespace webptool
     /// <summary>列表内拖拽排序：插入线、自动滚动、命中测试，以及窗口级文件拖放。</summary>
     public partial class MainWindow : Window
     {
+        #region 拖拽交互
         /// <summary>
         /// 右键时先选中指针所在行，否则「移除选中」会删掉上一次选的行。
         /// </summary>
@@ -156,6 +157,9 @@ namespace webptool
             }
         }
 
+        #endregion
+
+        #region 插入线与自动滚动
         /// <summary>
         /// 把鼠标位置换算成“应插入到第几项之前”；虚拟化下只命中真实存在的行。
         /// </summary>
@@ -389,6 +393,9 @@ namespace webptool
         }
 
 
+        #endregion
+
+        #region 窗口级拖放
         private void Window_DragOver(object sender, DragEventArgs e)
         {
             bool accept = !isBusy && e.Data.GetDataPresent(DataFormats.FileDrop);
@@ -411,5 +418,7 @@ namespace webptool
                 }
             }
         }
+        #endregion
+
     }
 }
