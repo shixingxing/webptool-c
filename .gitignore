@@ -338,3 +338,9 @@ ASALocalRun/
 
 # BeatPulse healthcheck temp database
 healthchecksdb
+# ---- 本仓库追加 ----
+# WorkBuddy 本地记忆目录
+.workbuddy/
+
+# 本工具的输出产物
+output.webp

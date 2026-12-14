@@ -1,9 +1,24 @@
-﻿<Project Sdk="Microsoft.NET.Sdk.WindowsDesktop">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>netcoreapp3.1</TargetFramework>
+    <TargetFramework>net8.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
+    <AssemblyName>webptool</AssemblyName>
+    <RootNamespace>webptool</RootNamespace>
+    <Version>1.1.0</Version>
+    <Product>WebP Tool</Product>
+    <Description>img2webp / gif2webp / vwebp 的图形界面外壳</Description>
   </PropertyGroup>
+
+  <!-- 把 libwebp 命令行工具复制到输出/发布目录，F5 和发布后都能直接找到。
+       ExcludeFromSingleFile：否则单文件发布会把它们"排除"掉，成品里就没有 img2webp 了。 -->
+  <ItemGroup>
+    <None Include="..\tools\*.exe"
+          Link="%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest"
+          ExcludeFromSingleFile="true" />
+  </ItemGroup>
 
 </Project>
