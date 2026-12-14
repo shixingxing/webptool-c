@@ -54,9 +54,17 @@ namespace webptool
             {
                 foreach (GridViewColumn column in view.Columns)
                 {
-                    if (!ReferenceEquals(column, dirColumn) && !double.IsNaN(column.Width))
+                    if (ReferenceEquals(column, dirColumn))
                     {
-                        otherColumns += column.Width;
+                        continue;
+                    }
+
+                    // 固定宽度取声明值；Width="Auto"（NaN）时取布局后的实际宽度，
+                    // 否则会把这一列漏算，目录列多占宽度 → 横向滚动已禁用，右边直接被裁掉
+                    double width = double.IsNaN(column.Width) ? column.ActualWidth : column.Width;
+                    if (width > 0)
+                    {
+                        otherColumns += width;
                     }
                 }
             }
