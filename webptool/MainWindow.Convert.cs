@@ -485,7 +485,7 @@ namespace webptool
         /// <summary>
         /// 定位工具：程序目录优先，其次程序目录下的 tools 子目录；不依赖进程工作目录。
         /// </summary>
-        private static string ToolPath(string exeName)
+        internal static string ToolPath(string exeName)
         {
             string baseDirectory = AppDomain.CurrentDomain.BaseDirectory;
             string[] array = new string[2]
@@ -626,11 +626,13 @@ namespace webptool
         /// <summary>
         /// 启动窗口类工具（vwebp），不等待其退出。
         /// </summary>
-        private static void LaunchTool(string exeName, string arguments)
+        internal static void LaunchTool(string exeName, string arguments)
         {
             string text = ToolPath(exeName);
             if (text == null)
             {
+                MessageBox.Show("找不到工具 " + exeName + "。\n\n请确认程序目录（或其 tools 子目录）完整。",
+                    "错误", MessageBoxButton.OK, MessageBoxImage.Error);
                 return;
             }
             try

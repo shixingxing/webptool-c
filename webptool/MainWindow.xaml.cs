@@ -351,6 +351,36 @@ namespace webptool
         }
 
         /// <summary>
+        /// 单击缩略图查看大图。挂在 MouseLeftButtonUp 上：内部拖拽会吃掉鼠标捕获，
+        /// 只有真正的"按下并原地松开"才会走到这里，不会和拖拽排序冲突。
+        /// </summary>
+        private void thumb_Click(object sender, MouseButtonEventArgs e)
+        {
+            if ((sender as FrameworkElement)?.DataContext is ImageItem imageItem)
+            {
+                OpenPreview(imageItem);
+                e.Handled = true;
+            }
+        }
+
+        /// <summary>
+        /// 右键菜单「查看大图」。
+        /// </summary>
+        private void Preview_Item_Click(object sender, RoutedEventArgs e)
+        {
+            if (file_list.SelectedItem is ImageItem imageItem)
+            {
+                OpenPreview(imageItem);
+            }
+        }
+
+        private void OpenPreview(ImageItem item)
+        {
+            PreviewWindow previewWindow = new PreviewWindow(item.FilePath) { Owner = this };
+            previewWindow.Show();
+        }
+
+        /// <summary>
         /// 移除选中项并重排名次。
         /// </summary>
         private void RemoveSelected()

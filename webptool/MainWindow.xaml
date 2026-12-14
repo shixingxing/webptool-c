@@ -107,6 +107,7 @@
                   SizeChanged="file_list_SizeChanged">
             <ListView.ContextMenu>
                 <ContextMenu>
+                    <MenuItem Header="查看大图" Click="Preview_Item_Click"/>
                     <MenuItem Header="移除选中（Del）" Click="Remove_Selected_Click"/>
                     <MenuItem Header="上移" Click="Move_Up_Click"/>
                     <MenuItem Header="下移" Click="Move_Down_Click"/>
@@ -122,7 +123,10 @@
                         <GridViewColumn.CellTemplate>
                             <DataTemplate>
                                 <Border Width="48" Height="48"
-                                        Background="{DynamicResource {x:Static SystemColors.ControlLightBrushKey}}">
+                                        Background="{DynamicResource {x:Static SystemColors.ControlLightBrushKey}}"
+                                        Cursor="Hand"
+                                        ToolTip="点击查看大图"
+                                        MouseLeftButtonUp="thumb_Click">
                                     <Image Source="{Binding Thumbnail}" Stretch="Uniform"
                                        RenderOptions.BitmapScalingMode="HighQuality"/>
                                 </Border>
