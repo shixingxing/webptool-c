@@ -6,6 +6,7 @@
         xmlns:local="clr-namespace:webptool"
         mc:Ignorable="d"
         Title="WebP Tool — 图片序列 / GIF 转 WebP"
+        Icon="app.ico"
         Height="560" Width="900"
         MinHeight="420" MinWidth="760"
         WindowStartupLocation="CenterScreen"
@@ -22,26 +23,33 @@
         </Grid.RowDefinitions>
 
         <!-- ① 参数 -->
-        <StackPanel Grid.Row="0" Orientation="Horizontal">
-            <Label Content="帧率" Padding="0" VerticalAlignment="Center"/>
-            <TextBox Name="frame" Text="24" Width="52" MaxLength="3" Margin="6,0,0,0"
-                     VerticalContentAlignment="Center" ToolTip="源图片的帧率，1~240"/>
-            <Label Content="fps" Padding="0" VerticalAlignment="Center" Margin="4,0,18,0"/>
+        <!-- 用 WrapPanel 分组：系统字体放大时整组换行，不会把控件挤出窗口 -->
+        <WrapPanel Grid.Row="0" Orientation="Horizontal">
+            <StackPanel Orientation="Horizontal" Margin="0,0,16,4">
+                <Label Content="帧率" Padding="0" VerticalAlignment="Center"/>
+                <TextBox Name="frame" Text="24" Width="52" MaxLength="3" Margin="6,0,0,0"
+                         VerticalContentAlignment="Center" ToolTip="源图片的帧率，1~240"/>
+                <Label Content="fps" Padding="0" VerticalAlignment="Center" Margin="4,0,0,0"/>
+            </StackPanel>
 
-            <Label Content="质量" Padding="0" VerticalAlignment="Center"/>
-            <TextBox Name="zip" Text="90" Width="52" MaxLength="3" Margin="6,0,0,0"
-                     VerticalContentAlignment="Center" ToolTip="压缩质量 0~100，越大画质越好、体积越大"/>
-            <Label Content="0~100" Padding="0" VerticalAlignment="Center" Margin="4,0,18,0"/>
+            <StackPanel Orientation="Horizontal" Margin="0,0,16,4">
+                <Label Content="质量" Padding="0" VerticalAlignment="Center"/>
+                <TextBox Name="zip" Text="90" Width="52" MaxLength="3" Margin="6,0,0,0"
+                         VerticalContentAlignment="Center" ToolTip="压缩质量 0~100，越大画质越好、体积越大"/>
+                <Label Content="0~100" Padding="0" VerticalAlignment="Center" Margin="4,0,0,0"/>
+            </StackPanel>
 
-            <Label Content="循环" Padding="0" VerticalAlignment="Center"/>
-            <TextBox Name="loopCount" Text="0" Width="52" MaxLength="5" Margin="6,0,0,0"
-                     VerticalContentAlignment="Center" ToolTip="播放次数，0 = 无限循环"/>
-            <Label Content="次（0=无限）" Padding="0" VerticalAlignment="Center" Margin="4,0,18,0"/>
+            <StackPanel Orientation="Horizontal" Margin="0,0,16,4">
+                <Label Content="循环" Padding="0" VerticalAlignment="Center"/>
+                <TextBox Name="loopCount" Text="0" Width="52" MaxLength="5" Margin="6,0,0,0"
+                         VerticalContentAlignment="Center" ToolTip="播放次数，0 = 无限循环"/>
+                <Label Content="次（0=无限）" Padding="0" VerticalAlignment="Center" Margin="4,0,0,0"/>
+            </StackPanel>
 
-            <CheckBox Name="lossless" Content="无损压缩" VerticalAlignment="Center"
+            <CheckBox Name="lossless" Content="无损压缩" VerticalAlignment="Center" Margin="0,0,0,4"
                       ToolTip="勾选后忽略质量值，使用 -lossless"
                       Checked="Lossless_Changed" Unchecked="Lossless_Changed"/>
-        </StackPanel>
+        </WrapPanel>
 
         <!-- ② 输出位置 -->
         <Grid Grid.Row="1" Margin="0,10,0,0">
@@ -115,14 +123,22 @@
                             <DataTemplate>
                                 <Border Width="48" Height="48"
                                         Background="{DynamicResource {x:Static SystemColors.ControlLightBrushKey}}">
-                                    <Image Source="{Binding Thumbnail}" Stretch="Uniform"/>
+                                    <Image Source="{Binding Thumbnail}" Stretch="Uniform"
+                                       RenderOptions.BitmapScalingMode="HighQuality"/>
                                 </Border>
                             </DataTemplate>
                         </GridViewColumn.CellTemplate>
                     </GridViewColumn>
                     <GridViewColumn Header="文件" Width="220" DisplayMemberBinding="{Binding FileName}"/>
                     <GridViewColumn Header="大小" Width="80" DisplayMemberBinding="{Binding SizeText}"/>
-                    <GridViewColumn Header="目录" Width="250" DisplayMemberBinding="{Binding DirectoryName}"/>
+                    <GridViewColumn Header="目录" Width="250">
+                        <GridViewColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding DirectoryLeaf}" ToolTip="{Binding DirectoryName}"
+                                           TextTrimming="CharacterEllipsis"/>
+                            </DataTemplate>
+                        </GridViewColumn.CellTemplate>
+                    </GridViewColumn>
                 </GridView>
             </ListView.View>
         </ListView>
@@ -130,7 +146,9 @@
         <!-- ⑤ 状态栏 -->
         <StatusBar Grid.Row="4" Margin="0,8,0,0" Padding="0">
             <StatusBarItem>
-                <TextBlock Name="status" Text="就绪：把图片拖进窗口，或点「选择图片」"/>
+                <TextBlock Name="status" Text="就绪：把图片拖进窗口，或点「选择图片」"
+                           TextTrimming="CharacterEllipsis"
+                           ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
             </StatusBarItem>
         </StatusBar>
     </Grid>

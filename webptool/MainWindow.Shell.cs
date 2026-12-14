@@ -47,9 +47,22 @@ namespace webptool
                     dirColumn = gridView.Columns[gridView.Columns.Count - 1];
                 }
             }
-            // #44 + 预览 68 + 文件 220 + 大小 80，剩下全给目录列
-double available = ((listScrollViewer != null && listScrollViewer.ViewportWidth > 0.0) ? listScrollViewer.ViewportWidth : Math.Max(0.0, file_list.ActualWidth - 20.0));
-            double targetWidth = Math.Max(120.0, available - (44.0 + 68.0 + 220.0 + 80.0));
+            // 其余列宽从 GridView 实际取值累加，不再硬编码 44/68/220/80，
+            // 这样 XAML 里调列宽时「目录」列会自动跟上，不会静默错位
+            double otherColumns = 0.0;
+            if (file_list.View is GridView view)
+            {
+                foreach (GridViewColumn column in view.Columns)
+                {
+                    if (!ReferenceEquals(column, dirColumn) && !double.IsNaN(column.Width))
+                    {
+                        otherColumns += column.Width;
+                    }
+                }
+            }
+
+            double available = ((listScrollViewer != null && listScrollViewer.ViewportWidth > 0.0) ? listScrollViewer.ViewportWidth : Math.Max(0.0, file_list.ActualWidth - 20.0));
+            double targetWidth = Math.Max(120.0, available - otherColumns);
             // 同值不再赋值，避免每次滚动都触发列宽变更
             if (double.IsNaN(dirColumn.Width) || !(Math.Abs(dirColumn.Width - targetWidth) < 0.5))
             {

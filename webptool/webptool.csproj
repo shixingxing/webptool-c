@@ -9,12 +9,20 @@
     <Version>1.2.0</Version>
     <Product>WebP Tool</Product>
     <Description>img2webp / gif2webp / vwebp 的图形界面外壳</Description>
+    <ApplicationIcon>app.ico</ApplicationIcon>
   </PropertyGroup>
 
-  <!-- 把 libwebp 命令行工具复制到输出/发布目录，F5 和发布后都能直接找到。
-       ExcludeFromSingleFile：否则单文件发布会把它们"排除"掉，成品里就没有 img2webp 了。 -->
+  <!-- 窗口图标（exe 图标由 ApplicationIcon 指定） -->
   <ItemGroup>
-    <None Include="..\tools\*.exe"
+    <Resource Include="app.ico" />
+  </ItemGroup>
+
+  <!-- 把 libwebp 命令行工具复制到输出/发布目录，F5 和发布后都能直接找到。
+       ExcludeFromSingleFile：否则单文件发布会把它们"排除"掉，成品里就没有 img2webp 了。
+       *.dll 也要带上：vwebp.exe 依赖同目录的 freeglut.dll，缺了它 vwebp 会以
+       0xC0000135 (STATUS_DLL_NOT_FOUND) 静默退出，"预览 WebP" 表现为点了没反应。 -->
+  <ItemGroup>
+    <None Include="..\tools\*.exe;..\tools\*.dll"
           Link="%(Filename)%(Extension)"
           CopyToOutputDirectory="PreserveNewest"
           CopyToPublishDirectory="PreserveNewest"

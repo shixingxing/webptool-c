@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.ComponentModel;
 using System.Globalization;
 using System.IO;
@@ -19,6 +19,7 @@ namespace webptool
             FilePath = filePath;
             FileName = Path.GetFileName(filePath);
             DirectoryName = Path.GetDirectoryName(filePath) ?? string.Empty;
+            DirectoryLeaf = GetLeafName(DirectoryName);
 
             long size = 0;
             try
@@ -36,7 +37,11 @@ namespace webptool
 
         public string FileName { get; }
 
+        /// <summary>完整目录路径，用于 ToolTip。</summary>
         public string DirectoryName { get; }
+
+        /// <summary>目录的末级名字（列表里只显示这个，长路径才不会把列撑爆）。</summary>
+        public string DirectoryLeaf { get; }
 
         public string SizeText { get; }
 
@@ -77,6 +82,20 @@ namespace webptool
         private void Raise(string propertyName)
         {
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+        }
+
+        private static string GetLeafName(string directory)
+        {
+            if (string.IsNullOrEmpty(directory))
+            {
+                return string.Empty;
+            }
+
+            string trimmed = directory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            int cut = trimmed.LastIndexOfAny(new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar });
+
+            // 根目录（如 "C://"）去掉尾部斜杠后只剩 "C:"，原样显示
+            return cut < 0 ? trimmed : trimmed.Substring(cut + 1);
         }
 
         /// <summary>
