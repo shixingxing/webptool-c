@@ -43,8 +43,9 @@ Write-Host "dotnet publish $($publishArgs -join ' ')" -ForegroundColor Cyan
 
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish 失败（退出码 $LASTEXITCODE）" }
 
-# 双保险：csproj 已经把 tools\*.exe 设为随发布复制，这里再确认一次
-Copy-Item (Join-Path $tools '*.exe') $out -Force
+# 双保险：csproj 已经把 tools\*.exe / *.dll 设为随发布复制，这里再确认一次。
+# 必须带上 *.dll —— vwebp.exe 依赖 freeglut.dll，缺了它预览功能会静默失效。
+Copy-Item (Join-Path $tools '*.exe'), (Join-Path $tools '*.dll') $out -Force
 
 Write-Host ''
 Write-Host "发布完成：$out" -ForegroundColor Green

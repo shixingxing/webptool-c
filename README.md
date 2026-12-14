@@ -22,7 +22,7 @@
 ```
 webptool/             WPF 项目（源码）
 webptool.tests/       单元测试（xunit，锁住命令行拼接与帧尺寸预检）
-tools/                libwebp 命令行工具（img2webp / gif2webp / vwebp 等）
+tools/                libwebp 1.6.0 命令行工具（img2webp / gif2webp / vwebp 等）+ freeglut.dll
 test_img/             示例图片
 release/              发布产物（不入库，由 publish.ps1 生成）
 publish.ps1           一键发布脚本
@@ -56,4 +56,8 @@ pwsh -File publish.ps1
 发布包里的 `webptool.exe` 需要 **.NET 8 桌面运行时**（Windows Desktop Runtime）。系统没有时 Windows 会提示下载安装；
 或者用 `pwsh -File publish.ps1 -SelfContained` 打一个自带运行时的版本。
 
-`webptool.exe` 必须和 `img2webp.exe`、`gif2webp.exe`、`vwebp.exe` 放在同一目录（`publish.ps1` 会自动放好）。
+`webptool.exe` 必须和 `img2webp.exe`、`gif2webp.exe`、`vwebp.exe`、`freeglut.dll` 放在同一目录
+（`publish.ps1` 会自动放好）。`freeglut.dll` 只被 `vwebp.exe`（预览功能）用到，缺了它预览会静默失效。
+
+工具版本：libwebp **1.6.0**（官方 `libwebp-1.6.0-windows-x64.zip`，x64，静态 CRT，
+无 VC++ 运行库依赖）。
