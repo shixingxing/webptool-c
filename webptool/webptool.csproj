@@ -10,6 +10,8 @@
     <Product>WebP Tool</Product>
     <Description>img2webp / gif2webp / vwebp 的图形界面外壳</Description>
     <ApplicationIcon>app.ico</ApplicationIcon>
+    <!-- 高 DPI（PerMonitorV2）与长路径声明，见 app.manifest -->
+    <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
 
   <!-- 窗口图标（exe 图标由 ApplicationIcon 指定） -->

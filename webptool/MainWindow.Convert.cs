@@ -20,7 +20,7 @@ namespace webptool
         {
             if (zip != null && lossless != null)
             {
-                zip.IsEnabled = !isBusy && lossless.IsChecked != true;
+                zip.IsEnabled = !IsLocked && lossless.IsChecked != true;
             }
         }
 
@@ -271,6 +271,10 @@ namespace webptool
                 return;
             }
 
+            // 与添加/清空共用同一把门：若有添加流程还没落定，先等它完成再取快照；
+            // 门一直持有到本次操作结束（Release 在 finally，必然执行），
+            // 这样快照、预检、生成期间列表不会再被改动，追加的文件也不会丢。
+            await addPathsGate.WaitAsync();
             try
             {
                 if (items.Count == 0)
@@ -324,7 +328,8 @@ namespace webptool
             }
             finally
             {
-                isStarting = false;
+                addPathsGate.Release();
+                EndOperation();
             }
         }
 
@@ -381,7 +386,7 @@ namespace webptool
             }
             finally
             {
-                isStarting = false;
+                EndOperation();
             }
         }
 
@@ -501,18 +506,15 @@ namespace webptool
                     return text;
                 }
             }
-            MessageBox.Show("找不到 " + exeName + "。\n请确认它和本程序放在同一目录下：\n" + baseDirectory, "缺少工具", MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show("找不到 " + exeName + "。\n请确认它和本程序放在同一目录下（或同一目录的 tools 子目录里）：\n" + baseDirectory, "缺少工具", MessageBoxButton.OK, MessageBoxImage.Error);
             return null;
         }
 
         /// <summary>
-        /// 执行工具并等待结束。等待放到线程池，带 10 分钟超时，并回显工具的错误输出。
-        /// </summary>
-        /// <summary>
         /// 超时收尾：杀掉工具进程、等它真正退出、把残留输出读完，再提示用户。
         /// 抽出来是为了让 RunToolAsync 的主流程保持线性、一眼能读完。
         /// </summary>
-        private async Task ReportTimeoutAsync(Process process, Task waitTask,
+        private async Task ReportTimeoutAsync(Process process,
             Task<string> stdoutTask, Task<string> stderrTask, string action)
         {
             try
@@ -524,17 +526,23 @@ namespace webptool
                 // 超时杀进程时它可能刚好自己退出了，属正常竞态
             }
 
-            // 等它真正退出，最多再给 5 秒
-            await Task.WhenAny(waitTask, Task.Delay(5000));
-
-            // 进程已经结束，读流会自然收尾；等它们结束，避免留下未观察的异常
+            // 等它真正退出、等读流收尾，都加 5 秒上限：收尾本身不能把流程重新卡住
             try
             {
-                await Task.WhenAll(stdoutTask, stderrTask);
+                await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
             }
             catch
             {
-                // 进程是被杀掉的，读到一半失败很正常
+                // 5 秒内没退出属极罕见，不再无界等待；进程对象随后由 RunToolAsync 释放
+            }
+
+            try
+            {
+                await Task.WhenAll(stdoutTask, stderrTask).WaitAsync(TimeSpan.FromSeconds(5));
+            }
+            catch
+            {
+                // 进程是被杀掉的，读到一半失败/超时都很正常，输出不再使用
             }
 
             if (!isClosing && !cancelRequested)
@@ -547,6 +555,12 @@ namespace webptool
             }
         }
 
+        /// <summary>
+        /// 执行工具并等待结束。异步等进程退出、带 10 分钟超时，并回显工具的错误输出。
+        /// 用 WaitForExitAsync(token) 而不是 Task.Run(WaitForExit) + WhenAny(Delay)：
+        /// 后者在进程退出与超时几乎同时发生时会误判超时，且超时后还有一个可能仍阻塞在
+        /// WaitForExit() 上的任务，进程释放时会把 ObjectDisposedException 变成未观察异常。
+        /// </summary>
         private async Task<bool> RunToolAsync(string exeName, string arguments, string action)
         {
             string exe = ToolPath(exeName);
@@ -573,16 +587,15 @@ namespace webptool
                     Task<string> stderrTask = process.StandardError.ReadToEndAsync();
                     using (CancellationTokenSource timeout = new CancellationTokenSource(ToolTimeoutMilliseconds))
                     {
-                        Task waitTask = Task.Run(() =>
+                        try
                         {
-                            process.WaitForExit();
-                        });
-                        if (await Task.WhenAny(waitTask, Task.Delay(-1, timeout.Token)) != waitTask)
+                            await process.WaitForExitAsync(timeout.Token);
+                        }
+                        catch (OperationCanceledException)
                         {
-                            await ReportTimeoutAsync(process, waitTask, stdoutTask, stderrTask, action);
+                            await ReportTimeoutAsync(process, stdoutTask, stderrTask, action);
                             return false;
                         }
-                        timeout.Cancel();
                     }
                     string error = (await stderrTask).Trim();
                     string output = (await stdoutTask).Trim();
@@ -631,8 +644,7 @@ namespace webptool
             string text = ToolPath(exeName);
             if (text == null)
             {
-                MessageBox.Show("找不到工具 " + exeName + "。\n\n请确认程序目录（或其 tools 子目录）完整。",
-                    "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+                // ToolPath 已经弹过「缺少工具」，这里不能再弹一次
                 return;
             }
             try
@@ -640,7 +652,10 @@ namespace webptool
                 ProcessStartInfo processStartInfo = new ProcessStartInfo(text, arguments);
                 processStartInfo.CreateNoWindow = true;
                 processStartInfo.UseShellExecute = false;
-                Process.Start(processStartInfo);
+                // 只负责拉起，不等它退出；释放 Process 句柄不影响已启动的进程
+                using (Process.Start(processStartInfo))
+                {
+                }
             }
             catch (Exception ex)
             {

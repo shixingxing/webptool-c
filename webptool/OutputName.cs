@@ -38,8 +38,10 @@ namespace webptool
                 return "文件名不能以空格或点结尾。";
             }
 
-            // "CON.webp"、"CON .webp" 这类都算命中：去扩展名后再去掉结尾的空格/点
-            string stem = Path.GetFileNameWithoutExtension(name).TrimEnd('.', ' ');
+            // Windows 判断保留名只看第一个点之前的部分：
+            // "CON.webp"、"CON .webp"、"CON.txt.webp" 都算命中；".webp" 第一部分为空，不算。
+            int firstDot = name.IndexOf('.');
+            string stem = (firstDot >= 0 ? name.Substring(0, firstDot) : name).TrimEnd('.', ' ');
             if (ReservedNames.Contains(stem))
             {
                 return "“" + stem + "” 是 Windows 保留的设备名，不能作为文件名，请换一个。";

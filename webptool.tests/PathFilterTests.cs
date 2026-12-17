@@ -89,5 +89,33 @@ namespace webptool.tests
             Assert.Single(fresh);
             Assert.Equal(1, dup);
         }
+
+        [Fact]
+        public void 同一路径的不同写法归一化后判等()
+        {
+            Assert.True(PathFilter.SamePath(@"C:\imgs\..\imgs\a.webp", "C:/imgs/a.webp"));
+            Assert.True(PathFilter.SamePath(@"C:\imgs\.\a.webp", @"C:\imgs\a.webp"));
+        }
+
+        [Fact]
+        public void 同一路径判等忽略大小写()
+        {
+            Assert.True(PathFilter.SamePath(@"C:\Imgs\A.WEBP", @"c:\imgs\a.webp"));
+        }
+
+        [Fact]
+        public void 不同路径不判等()
+        {
+            Assert.False(PathFilter.SamePath(@"C:\imgs\a.webp", @"C:\imgs\b.webp"));
+            Assert.False(PathFilter.SamePath(@"C:\imgs\a.webp", @"D:\imgs\a.webp"));
+        }
+
+        [Fact]
+        public void 同一路径判等null安全()
+        {
+            Assert.False(PathFilter.SamePath(null, @"C:\imgs\a.webp"));
+            Assert.False(PathFilter.SamePath(@"C:\imgs\a.webp", null));
+            Assert.False(PathFilter.SamePath(null, null));
+        }
     }
 }

@@ -33,6 +33,8 @@ namespace webptool.tests
         [InlineData("COM1.webp")]
         [InlineData("lpt9.webp")]
         [InlineData("CON .webp")]
+        [InlineData("CON.txt.webp")]
+        [InlineData("nul.tar.gz.webp")]
         public void 保留设备名被拒绝(string name)
         {
             string error = OutputName.Validate(name);
@@ -46,6 +48,8 @@ namespace webptool.tests
         {
             Assert.Null(OutputName.Validate("CONSOLE.webp"));
             Assert.Null(OutputName.Validate("COM10.webp"));
+            Assert.Null(OutputName.Validate("a.CON.webp"));
+            Assert.Null(OutputName.Validate(".webp"));
         }
 
         [Theory]

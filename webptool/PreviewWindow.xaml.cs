@@ -9,7 +9,8 @@ namespace webptool
 {
     /// <summary>
     /// 大图预览窗口：全尺寸解码，滚轮缩放（LayoutTransform 保证滚动条可用），
-    /// 双击/「适合窗口」按钮复原，Esc 关闭。webp 源文件交给 vwebp 打开。
+    /// 双击/「适合窗口」按钮复原，Esc 关闭。
+    /// 只处理 WPF 能解码的格式；.webp 由 MainWindow.OpenPreview 直接交给 vwebp，不会进到这里。
     /// 交互全部用 override 实现：
     /// - 滚轮必须用 PreviewMouseWheel（隧道事件）：ScrollViewer 会把冒泡的
     ///   MouseWheel 标记为已处理，Window 的 OnMouseWheel 永远收不到；
@@ -30,17 +31,6 @@ namespace webptool
 
             string fileName = Path.GetFileName(filePath);
             Title = "大图预览 — " + fileName;
-
-            if (string.Equals(Path.GetExtension(filePath), ".webp", StringComparison.OrdinalIgnoreCase))
-            {
-                // WPF 不解 webp：复用现有 vwebp 工具打开，本窗口直接退出
-                Loaded += delegate
-                {
-                    MainWindow.LaunchTool("vwebp.exe", "\"" + filePath + "\"");
-                    Close();
-                };
-                return;
-            }
 
             try
             {
@@ -179,6 +169,10 @@ namespace webptool
 
         private void ApplyScale(double scale)
         {
+            if (_source == null)
+            {
+                return; // 解码失败时 img 没有图源，缩放按钮不应改状态
+            }
             _scale = scale;
             img.LayoutTransform = new ScaleTransform(scale, scale);
         }

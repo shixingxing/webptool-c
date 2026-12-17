@@ -92,7 +92,7 @@ namespace webptool
             {
                 if (item is MenuItem menuItem)
                 {
-                    menuItem.IsEnabled = !isBusy;
+                    menuItem.IsEnabled = !IsLocked;
                 }
             }
         }
@@ -106,7 +106,7 @@ namespace webptool
         /// </summary>
         private static bool ConfirmOverwrite(string path, IEnumerable<string> inputPaths)
         {
-            if (inputPaths.Any((string p) => string.Equals(p, path, StringComparison.OrdinalIgnoreCase)))
+            if (inputPaths.Any((string p) => PathFilter.SamePath(p, path)))
             {
                 MessageBox.Show("输出文件和输入图片同名，继续会覆盖原图。\n请换个文件名或输出目录：\n" + path, "输出路径不可用", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return false;
@@ -146,28 +146,47 @@ namespace webptool
         }
 
         /// <summary>
-        /// 切换忙碌状态：锁按钮与参数、显示进度条与取消按钮、切等待光标。
+        /// 是否处于锁定状态：转换中，或启动流程中（弹选择框、校验参数、尺寸预检）。
+        /// 锁定期间编辑类操作一律拒绝；界面控件的禁用由 UpdateInteractionState 统一负责。
+        /// </summary>
+        private bool IsLocked
+        {
+            get { return isBusy || isStarting; }
+        }
+
+        /// <summary>
+        /// 切换转换忙碌状态：只改状态与界面，是否真正跑工具进程由调用方决定。
         /// </summary>
         private void SetBusy(bool busy)
         {
             isBusy = busy;
-            select_file.IsEnabled = !busy;
-            add_file.IsEnabled = !busy;
-            save_file.IsEnabled = !busy;
-            gif_file.IsEnabled = !busy;
-            check_file.IsEnabled = !busy;
-            clear_file.IsEnabled = !busy;
-            btnBrowseOut.IsEnabled = !busy;
-            frame.IsEnabled = !busy;
-            loopCount.IsEnabled = !busy;
-            lossless.IsEnabled = !busy;
-            outDir.IsEnabled = !busy;
-            outName.IsEnabled = !busy;
-            zip.IsEnabled = !busy && lossless.IsChecked != true;
-            progress.Visibility = ((!busy) ? Visibility.Collapsed : Visibility.Visible);
-            cancel_convert.Visibility = ((!busy) ? Visibility.Hidden : Visibility.Visible);
-            cancel_convert.IsEnabled = busy;
-            Cursor = (busy ? Cursors.Wait : null);
+            UpdateInteractionState();
+        }
+
+        /// <summary>
+        /// 按当前状态刷新界面：转换中或启动流程中都锁住按钮与参数，避免预检期间改列表、
+        /// 重复点击被静默丢弃；进度条与「取消」只在真正跑工具进程时显示。
+        /// </summary>
+        private void UpdateInteractionState()
+        {
+            bool locked = IsLocked;
+            select_file.IsEnabled = !locked;
+            add_file.IsEnabled = !locked;
+            save_file.IsEnabled = !locked;
+            gif_file.IsEnabled = !locked;
+            check_file.IsEnabled = !locked;
+            clear_file.IsEnabled = !locked;
+            btnBrowseOut.IsEnabled = !locked;
+            frame.IsEnabled = !locked;
+            loopCount.IsEnabled = !locked;
+            lossless.IsEnabled = !locked;
+            outDir.IsEnabled = !locked;
+            outName.IsEnabled = !locked;
+            zip.IsEnabled = !locked && lossless.IsChecked != true;
+            progress.Visibility = (isBusy ? Visibility.Visible : Visibility.Collapsed);
+            cancel_convert.Visibility = (isBusy ? Visibility.Visible : Visibility.Hidden);
+            cancel_convert.IsEnabled = isBusy;
+            Cursor = (locked ? Cursors.Wait : null);
         }
 
         /// <summary>
@@ -179,16 +198,27 @@ namespace webptool
         }
 
         /// <summary>
-        /// 抢占操作权：转换中或已在启动流程里则返回 false，调用方负责复位。
+        /// 抢占操作权：转换中或已在启动流程里则返回 false，同时锁住界面、防止重复点击；
+        /// 调用方用完必须在 finally 里调 EndOperation 解锁。
         /// </summary>
         private bool TryBeginOperation()
         {
-            if (isBusy || isStarting)
+            if (IsLocked)
             {
                 return false;
             }
             isStarting = true;
+            UpdateInteractionState();
             return true;
+        }
+
+        /// <summary>
+        /// 结束启动流程并恢复界面（与 TryBeginOperation 配对）。
+        /// </summary>
+        private void EndOperation()
+        {
+            isStarting = false;
+            UpdateInteractionState();
         }
 
         #endregion

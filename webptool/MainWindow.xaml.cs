@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -49,6 +50,7 @@ namespace webptool
         private InsertionAdorner insertionAdorner;
         private DispatcherTimer autoScrollTimer;
         private ScrollViewer listScrollViewer;
+        private ItemsPresenter itemsPresenter;
         private bool scrollViewerHooked;
         private bool isInternalDrag;
         private double autoScrollDelta;
@@ -59,6 +61,11 @@ namespace webptool
         private CancellationTokenSource thumbnailCts;
         private Process activeProcess;
         private string lastDialogDirectory;
+        // 已打开的大图预览窗，按文件路径索引：同一张图重复点击（如双击）只激活已有窗口，不再开第二个
+        private readonly Dictionary<string, PreviewWindow> openPreviews =
+            new Dictionary<string, PreviewWindow>(StringComparer.OrdinalIgnoreCase);
+        private string lastWebpPreviewPath;
+        private long lastWebpPreviewTick;
 
         public MainWindow()
         {
@@ -221,15 +228,18 @@ namespace webptool
 
             if (incoming.Count > 0)
             {
-                List<ImageItem> merged = items.Concat(incoming).ToList();
                 if (manualOrder)
                 {
-                    items.ReplaceAll(merged);
+                    // 手动排过序：新图只排到末尾；逐个 Add 不发 Reset，已有行与滚动位置不动
+                    foreach (ImageItem item in incoming)
+                    {
+                        items.Add(item);
+                    }
                     Renumber();
                 }
                 else
                 {
-                    ApplyOrder(merged);
+                    ApplyOrder(items.Concat(incoming).ToList());
                 }
                 RequestThumbnails();
             }
@@ -290,13 +300,39 @@ namespace webptool
         }
 
         /// <summary>
-        /// 按 ImageItemComparer 排序并整体替换列表内容，列表顺序即生成时的帧顺序。
+        /// 按 ImageItemComparer 排序并刷新列表，列表顺序即生成时的帧顺序。
+        /// 如果排序后原有项的顺序没变（新增的图恰好都排在末尾，如继续追加编号更大的帧），
+        /// 就只把新增项逐个 Add，不发 Reset——已有行不重建、滚动位置与选中都保留。
         /// </summary>
         private void ApplyOrder(List<ImageItem> ordered)
         {
             ordered.Sort(ImageItemComparer.Instance);
+            if (ordered.Count > items.Count && HasSamePrefix(items, ordered))
+            {
+                for (int i = items.Count; i < ordered.Count; i++)
+                {
+                    items.Add(ordered[i]);
+                }
+                Renumber();
+                return;
+            }
             items.ReplaceAll(ordered);
             Renumber();
+        }
+
+        /// <summary>
+        /// ordered 的前 items.Count 项是否和当前列表逐个是同一对象（排序只把新项排到了末尾）。
+        /// </summary>
+        private bool HasSamePrefix(IList<ImageItem> current, IList<ImageItem> ordered)
+        {
+            for (int i = 0; i < current.Count; i++)
+            {
+                if (!ReferenceEquals(current[i], ordered[i]))
+                {
+                    return false;
+                }
+            }
+            return true;
         }
 
         /// <summary>
@@ -312,7 +348,7 @@ namespace webptool
 
         private async void Clear_Click(object sender, RoutedEventArgs e)
         {
-            if (isBusy)
+            if (IsLocked)
             {
                 return;
             }
@@ -335,7 +371,7 @@ namespace webptool
 
         private void Remove_Selected_Click(object sender, RoutedEventArgs e)
         {
-            if (!isBusy)
+            if (!IsLocked)
             {
                 RemoveSelected();
             }
@@ -343,7 +379,7 @@ namespace webptool
 
         private void file_list_KeyDown(object sender, KeyEventArgs e)
         {
-            if (e.Key == Key.Delete && !isBusy)
+            if (e.Key == Key.Delete && !IsLocked)
             {
                 RemoveSelected();
                 e.Handled = true;
@@ -376,8 +412,61 @@ namespace webptool
 
         private void OpenPreview(ImageItem item)
         {
+            // 同一张图已有预览窗（双击的第二次抬起、或反复点同一张）就激活它，不重复开窗
+            if (openPreviews.TryGetValue(item.FilePath, out PreviewWindow existing))
+            {
+                if (existing.WindowState == WindowState.Minimized)
+                {
+                    existing.WindowState = WindowState.Normal; // Activate 不会还原最小化窗口
+                }
+                existing.Activate();
+                return;
+            }
+
+            // WPF 解不了 webp：直接交给 vwebp，不先创建空预览窗口再关掉（避免闪一下）。
+            // 双击会触发两次 MouseLeftButtonUp，而 webp 没有窗口可复用，
+            // 所以在系统双击间隔内对同一路径只拉一次 vwebp，避免连开两个进程。
+            if (string.Equals(Path.GetExtension(item.FilePath), ".webp", StringComparison.OrdinalIgnoreCase))
+            {
+                long now = Environment.TickCount64;
+                bool duplicatedClick = string.Equals(lastWebpPreviewPath, item.FilePath, StringComparison.OrdinalIgnoreCase)
+                    && now - lastWebpPreviewTick <= SystemDoubleClickMilliseconds();
+                if (!duplicatedClick)
+                {
+                    lastWebpPreviewPath = item.FilePath;
+                    lastWebpPreviewTick = now;
+                    LaunchTool("vwebp.exe", "\"" + item.FilePath + "\"");
+                }
+                return;
+            }
+
             PreviewWindow previewWindow = new PreviewWindow(item.FilePath) { Owner = this };
+            previewWindow.Closed += (sender, e) => openPreviews.Remove(item.FilePath);
+            openPreviews[item.FilePath] = previewWindow;
             previewWindow.Show();
+        }
+
+        [DllImport("user32.dll")]
+        private static extern uint GetDoubleClickTime();
+
+        /// <summary>
+        /// 系统设置的双击间隔（毫秒），跟随控制面板的鼠标双击速度；取不到时退回 500ms。
+        /// </summary>
+        private static int SystemDoubleClickMilliseconds()
+        {
+            try
+            {
+                uint value = GetDoubleClickTime();
+                if (value > 0 && value <= 5000)
+                {
+                    return (int)value;
+                }
+            }
+            catch
+            {
+                // 极罕见（user32 不可用）；兜底返回默认值
+            }
+            return 500;
         }
 
         /// <summary>
@@ -419,7 +508,7 @@ namespace webptool
         /// </summary>
         private void MoveSelected(int direction)
         {
-            if (isBusy || items.Count < 2)
+            if (IsLocked || items.Count < 2)
             {
                 return;
             }
@@ -454,7 +543,7 @@ namespace webptool
         /// </summary>
         private void ReSort_Click(object sender, RoutedEventArgs e)
         {
-            if (!isBusy && items.Count != 0)
+            if (!IsLocked && items.Count != 0)
             {
                 manualOrder = false;
                 ApplyOrder(items.ToList());
@@ -511,10 +600,9 @@ namespace webptool
                         }
                         return list;
                     }, token);
-                    if (token.IsCancellationRequested)
-                    {
-                        break;
-                    }
+                    // 即使本轮随后被取消，已经解出来的这批也写回：否则清空/追加引起的取消
+                    // 会让前面解好的缩略图白解一遍，下次还得重解。已不在列表里的项写回也无害。
+                    // 循环顶部的取消检查会让下一批不再开始。
                     foreach (var pair in loaded)
                     {
                         if (pair.Image == null)

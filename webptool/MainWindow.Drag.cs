@@ -51,7 +51,7 @@ namespace webptool
         /// </summary>
         private void file_list_MouseMove(object sender, MouseEventArgs e)
         {
-            if (isBusy || e.LeftButton != MouseButtonState.Pressed || dragCandidate == null)
+            if (IsLocked || e.LeftButton != MouseButtonState.Pressed || dragCandidate == null)
             {
                 return;
             }
@@ -81,9 +81,9 @@ namespace webptool
         {
             if (e.Data.GetDataPresent(InternalDragFormat))
             {
-                e.Effects = ((!isBusy) ? DragDropEffects.Move : DragDropEffects.None);
+                e.Effects = ((!IsLocked) ? DragDropEffects.Move : DragDropEffects.None);
                 e.Handled = true;
-                if (isBusy)
+                if (IsLocked)
                 {
                     HideInsertionLine();
                     StopAutoScroll();
@@ -124,7 +124,7 @@ namespace webptool
                 e.Handled = false;
                 return;
             }
-            if (isBusy)
+            if (IsLocked)
             {
                 e.Handled = true;
                 return;
@@ -176,17 +176,24 @@ namespace webptool
             return (point.Y < rowTop.Y + listViewItem.ActualHeight / 2.0) ? index : (index + 1);
         }
 
-        /// <summary>指针是否在第一个可见行之上（列头区域或顶部空白）。</summary>
+        /// <summary>
+        /// 指针是否在第一个可见行之上（列头区域或顶部空白）。
+        /// 直接取 ItemsPresenter 的上边界（可见行区域的顶），不再从下标 0 开始逐个
+        /// ContainerFromIndex 找第一个已实现容器——虚拟化下前面全是 null，大列表每次
+        /// DragOver 都要 O(n) 空转。
+        /// </summary>
         private bool IsAboveFirstVisibleRow(Point point)
         {
-            for (int i = 0; i < items.Count; i++)
+            if (itemsPresenter == null)
             {
-                if (file_list.ItemContainerGenerator.ContainerFromIndex(i) is ListViewItem row && row.IsVisible)
-                {
-                    return point.Y < row.TranslatePoint(new Point(0.0, 0.0), file_list).Y;
-                }
+                itemsPresenter = FindDescendant<ItemsPresenter>((DependencyObject)(object)file_list);
             }
-            return false;
+            if (itemsPresenter == null || !itemsPresenter.IsVisible)
+            {
+                return false;
+            }
+            double rowsTop = itemsPresenter.TranslatePoint(new Point(0.0, 0.0), file_list).Y;
+            return point.Y < rowsTop;
         }
 
         /// <summary>
@@ -332,7 +339,7 @@ namespace webptool
         /// </summary>
         private void AutoScrollTick(object sender, EventArgs e)
         {
-            if (isBusy || listScrollViewer == null || Math.Abs(autoScrollDelta) < 0.01)
+            if (IsLocked || listScrollViewer == null || Math.Abs(autoScrollDelta) < 0.01)
             {
                 StopAutoScroll();
                 return;
@@ -406,16 +413,16 @@ namespace webptool
         #region 窗口级拖放
         private void Window_DragOver(object sender, DragEventArgs e)
         {
-            bool accept = !isBusy && e.Data.GetDataPresent(DataFormats.FileDrop);
+            bool accept = !IsLocked && e.Data.GetDataPresent(DataFormats.FileDrop);
             e.Effects = (accept ? DragDropEffects.Copy : DragDropEffects.None);
             e.Handled = true;
         }
 
         private async void Window_Drop(object sender, DragEventArgs e)
         {
-            if (isBusy)
+            if (IsLocked)
             {
-                SetStatus("正在转换，完成后再拖入文件");
+                SetStatus("正在处理，完成后再拖入文件");
             }
             else if (e.Data.GetDataPresent(DataFormats.FileDrop))
             {
